@@ -255,6 +255,8 @@ fn exec_tester_config_for_profile(
         .client_id(client_id)
         .order_qty(order_qty)
         .dry_run(DRY_RUN || !live_orders)
+        // The adapter denies reduce-only orders, so the closing orders on stop must not be
+        .reduce_only_on_stop(false)
         .log_data(false);
 
     match profile {
@@ -343,7 +345,7 @@ mod tests {
     use super::*;
 
     fn instrument_id() -> InstrumentId {
-        InstrumentId::from("AAPL=STK.SMART")
+        InstrumentId::from("AAPL=STK.XNAS")
     }
 
     fn config(profile: IbExecutionSpecProfile) -> ExecTesterConfig {
@@ -383,6 +385,7 @@ mod tests {
         assert!(!config.enable_limit_buys);
         assert!(!config.enable_limit_sells);
         assert!(config.close_positions_on_stop);
+        assert!(!config.reduce_only_on_stop);
     }
 
     #[rstest::rstest]

@@ -30,7 +30,10 @@ use crate::{
         InteractiveBrokersExecutionClientConfig, InteractiveBrokersInstrumentProviderConfig,
         MarketDataType, SymbologyMethod, TradingMode,
     },
-    data_types::{InteractiveBrokersSubscriptionIdle, register_ib_custom_data},
+    data_types::{
+        InteractiveBrokersSubscriptionIdle, InteractiveBrokersVolatilityBar,
+        register_ib_custom_data,
+    },
     factories::{InteractiveBrokersDataClientFactory, InteractiveBrokersExecutionClientFactory},
     historical::HistoricalInteractiveBrokersClient,
     providers::instruments::InteractiveBrokersInstrumentProvider,
@@ -127,36 +130,24 @@ fn extract_interactive_brokers_exec_config(
 pub fn interactive_brokers(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MarketDataType>()?;
     m.add_class::<IbAction>()?;
-    m.add_class::<IbArticleType>()?;
-    m.add_class::<IbAuctionStrategy>()?;
-    m.add_class::<IbAuctionType>()?;
-    m.add_class::<IbBondIdentifierKind>()?;
     m.add_class::<IbBuilderTimeInForce>()?;
     m.add_class::<IbComboLegOpenClose>()?;
     m.add_class::<IbConditionConjunction>()?;
     m.add_class::<IbConditionKind>()?;
-    m.add_class::<IbExerciseAction>()?;
-    m.add_class::<IbFundAssetType>()?;
-    m.add_class::<IbFundDistributionPolicyIndicator>()?;
-    m.add_class::<IbHistoricalBarSize>()?;
     m.add_class::<IbHistoricalTickType>()?;
     m.add_class::<IbHistoricalWhatToShow>()?;
-    m.add_class::<IbLegAction>()?;
-    m.add_class::<IbLiquidity>()?;
     m.add_class::<IbOcaType>()?;
     m.add_class::<IbOrderOpenClose>()?;
     m.add_class::<IbOrderOrigin>()?;
     m.add_class::<IbOptionRight>()?;
     m.add_class::<IbOrderStatus>()?;
     m.add_class::<IbOrderType>()?;
-    m.add_class::<IbRealtimeBarSize>()?;
     m.add_class::<IbRealtimeWhatToShow>()?;
     m.add_class::<IbReferencePriceType>()?;
     m.add_class::<IbRiskAversion>()?;
     m.add_class::<IbRule80A>()?;
     m.add_class::<IbSecurityType>()?;
     m.add_class::<IbShortSaleSlot>()?;
-    m.add_class::<IbTickType>()?;
     m.add_class::<IbTimeInForce>()?;
     m.add_class::<IbTradingHours>()?;
     m.add_class::<IbTriggerMethod>()?;
@@ -164,8 +155,10 @@ pub fn interactive_brokers(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult
     m.add_class::<IbVolatilityType>()?;
     m.add_class::<SymbologyMethod>()?;
     m.add_class::<InteractiveBrokersSubscriptionIdle>()?;
+    m.add_class::<InteractiveBrokersVolatilityBar>()?;
     register_ib_custom_data();
     let _ = ensure_rust_extractor_registered::<InteractiveBrokersSubscriptionIdle>();
+    let _ = ensure_rust_extractor_registered::<InteractiveBrokersVolatilityBar>();
     m.add_class::<InteractiveBrokersDataClientConfig>()?;
     m.add_class::<InteractiveBrokersExecutionClientConfig>()?;
     m.add_class::<InteractiveBrokersInstrumentProviderConfig>()?;
