@@ -945,7 +945,7 @@ fn trade_ticks_to_data(
         }
     }
 
-    log_skipped_trades(instrument_id, skipped);
+    log_skipped_trades(instrument_id, skipped, size_precision);
 
     Ok(trades)
 }
@@ -1574,7 +1574,7 @@ mod tests {
         assert_eq!(
             *WARNINGS.0.lock().unwrap(),
             vec![format!(
-                "Skipped 1 historical trade tick for {instrument_id} with a size the instrument cannot represent"
+                "Skipped 1 historical trade tick for {instrument_id} with a size the instrument cannot represent; set `fractional_share_sizes` to keep fractions of a share"
             )]
         );
     }

@@ -251,6 +251,8 @@ class InteractiveBrokersInstrumentProviderConfig:
     @property
     def share_class_space(self) -> bool: ...
     @property
+    def fractional_share_sizes(self) -> bool: ...
+    @property
     def symbology_method(self) -> SymbologyMethod: ...
     @property
     def load_ids(self) -> set[model.InstrumentId]: ...
@@ -295,6 +297,7 @@ class InteractiveBrokersInstrumentProviderConfig:
         cache_path: str | None = None,
         futures_year_digits: int | None = None,
         share_class_space: bool | None = None,
+        fractional_share_sizes: bool | None = None,
     ) -> typing.Self: ...
 
 @typing.final

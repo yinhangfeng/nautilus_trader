@@ -399,6 +399,20 @@ fn equity_lot_size(details: &ibapi::contracts::ContractDetails) -> Quantity {
     }
 }
 
+// FINRA trade reports carry fractions of a share to six decimal places, finer than the sizes IB
+// states for orders
+const FRACTIONAL_TRADE_PRECISION: u8 = 6;
+
+// The decimal places of a stock's sizes: none for a stock IB trades in whole shares only
+pub(super) fn equity_size_precision(
+    details: &ibapi::contracts::ContractDetails,
+) -> anyhow::Result<u8> {
+    parse_contract_size_rules(details, 1.0).map(|(size_precision, ..)| match size_precision {
+        0 => 0,
+        stated => stated.max(FRACTIONAL_TRADE_PRECISION),
+    })
+}
+
 /// Parse forex contract (CASH).
 fn parse_forex_contract(
     details: &ibapi::contracts::ContractDetails,

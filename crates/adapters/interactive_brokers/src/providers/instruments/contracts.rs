@@ -2330,6 +2330,14 @@ impl InteractiveBrokersInstrumentProvider {
                 self.get_instrument_id_by_contract_id(details.underlying_contract_id);
         }
 
+        if self.config.fractional_share_sizes
+            && let InstrumentAny::Equity(equity) = &mut instrument
+        {
+            equity.size_precision = equity_size_precision(details)?;
+            // IB's API takes whole-share orders only
+            equity.size_increment = Quantity::new_checked(1.0, equity.size_precision)?;
+        }
+
         Ok(instrument)
     }
 }

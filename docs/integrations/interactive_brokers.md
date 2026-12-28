@@ -1699,6 +1699,19 @@ contracts keep the IDs they were loaded with.
 A stock's lot size is IB's size increment when that is a whole number of shares, such as the board
 lot of 400 for HSBC (`5`) on SEHK. A stock IB trades in fractions of a share keeps a lot size of 100.
 
+A stock has size precision 0 by default, so a fraction of a share in a trade, fill, or position does
+not keep its size. The saved trades of a US stock then lack its odd fractional trades, and volumes
+computed from them are low. Set `fractional_share_sizes=True` on
+`InteractiveBrokersInstrumentProviderConfig` to give a stock IB trades in fractions a size precision
+of 6. IB states 4 decimal places for its orders on US exchanges, but US trade reports carry 6. IB's API
+takes whole-share orders only, so the size increment stays one share: the `RiskEngine` denies an order
+for a fraction, including one that closes a position holding a fraction. Close the fraction in TWS.
+
+Delete the instrument cache file after changing `fractional_share_sizes`, since cached instruments
+keep the sizes they were loaded with. Changing the option does not fetch the skipped trades again: a
+catalog keeps the trades as the earlier setting read them, and does not request a written window again.
+Fetch the affected data into a new catalog.
+
 A contract that IB reports without a currency does not load, such as the US Treasury bond with
 CUSIP `912810TM0`, which IB reports without a symbol or currency.
 
@@ -1833,6 +1846,7 @@ instrument cannot be resolved.
 | `symbology_method`              | `SIMPLIFIED` | Select simplified or raw symbol conversion.             |
 | `futures_year_digits`           | `2`          | Use two-digit years, or `1` for existing futures IDs.   |
 | `share_class_space`             | `True`       | Keep share-class spaces (`BRK B`), or use `BRK-B`.      |
+| `fractional_share_sizes`        | `False`      | Keep fractions of a share in stock sizes.               |
 | `load_ids`                      | Empty        | Load Nautilus instrument IDs at startup.                |
 | `load_contracts`                | Empty        | Load IB contract dictionaries at startup.               |
 | `min_expiry_days`               | `None`       | Minimum relative expiry for chain loading.              |

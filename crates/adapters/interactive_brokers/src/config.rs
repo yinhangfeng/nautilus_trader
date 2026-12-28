@@ -335,6 +335,11 @@ pub struct InteractiveBrokersInstrumentProviderConfig {
     /// or use a hyphen (`BRK-B`) for existing catalogs and caches.
     #[builder(default = true)]
     pub share_class_space: bool,
+    /// Whether stocks IB trades in fractions take a size precision of 6, which US trade reports
+    /// carry, so that data, fills, and positions keep fractions of a share; false by default.
+    /// Orders stay in whole shares.
+    #[builder(default)]
+    pub fractional_share_sizes: bool,
 }
 
 impl Default for InteractiveBrokersInstrumentProviderConfig {
@@ -880,6 +885,20 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&decoded).unwrap()["convert_exchange_to_mic_venue"],
             serde_json::json!(false)
+        );
+    }
+
+    #[rstest]
+    fn test_provider_fractional_share_sizes_defaults_off_and_round_trips() {
+        let default = InteractiveBrokersInstrumentProviderConfig::default();
+        let decoded: InteractiveBrokersInstrumentProviderConfig =
+            serde_json::from_value(serde_json::json!({"fractional_share_sizes": true})).unwrap();
+
+        assert!(!default.fractional_share_sizes);
+        assert!(decoded.fractional_share_sizes);
+        assert_eq!(
+            serde_json::to_value(&decoded).unwrap()["fractional_share_sizes"],
+            serde_json::json!(true)
         );
     }
 

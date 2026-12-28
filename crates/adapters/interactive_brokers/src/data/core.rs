@@ -1574,7 +1574,7 @@ impl InteractiveBrokersDataClient {
                 }
             }
 
-            log_skipped_trades(instrument_id, skipped);
+            log_skipped_trades(instrument_id, skipped, size_precision);
 
             retain_historical_ticks_in_range(
                 &mut all_trades,
@@ -6112,7 +6112,7 @@ mod tests {
         assert_eq!(sizes, vec![Quantity::from(7)]);
         assert!(matches!(open, DataEvent::Response(_)), "{open:?}");
         let skipped = format!(
-            "Skipped 2 historical trade ticks for {instrument_id} with a size the instrument cannot represent"
+            "Skipped 2 historical trade ticks for {instrument_id} with a size the instrument cannot represent; set `fractional_share_sizes` to keep fractions of a share"
         );
         assert_eq!(
             *WARNINGS.0.lock().unwrap(),

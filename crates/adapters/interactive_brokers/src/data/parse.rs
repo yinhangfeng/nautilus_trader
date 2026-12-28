@@ -183,11 +183,17 @@ pub(crate) fn log_tick_parse_error(kind: &str, instrument_id: InstrumentId, e: &
 }
 
 // A download can hold many trades the instrument cannot represent, so one line reports them
-pub(crate) fn log_skipped_trades(instrument_id: InstrumentId, skipped: usize) {
+pub(crate) fn log_skipped_trades(instrument_id: InstrumentId, skipped: usize, size_precision: u8) {
     if skipped > 0 {
         let ticks = if skipped == 1 { "tick" } else { "ticks" };
+        // Only a whole-unit size precision can be a stock that `fractional_share_sizes` refines
+        let setting = if size_precision == 0 {
+            "; set `fractional_share_sizes` to keep fractions of a share"
+        } else {
+            ""
+        };
         log::warn!(
-            "Skipped {skipped} historical trade {ticks} for {instrument_id} with a size the instrument cannot represent"
+            "Skipped {skipped} historical trade {ticks} for {instrument_id} with a size the instrument cannot represent{setting}"
         );
     }
 }

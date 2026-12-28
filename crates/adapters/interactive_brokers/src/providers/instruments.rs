@@ -37,6 +37,7 @@ use nautilus_common::{
 use nautilus_model::{
     identifiers::{InstrumentId, Venue},
     instruments::{Instrument, InstrumentAny},
+    types::Quantity,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -63,8 +64,8 @@ use crate::{
     },
     config::InteractiveBrokersInstrumentProviderConfig,
     providers::parse::{
-        expiry_timestring_to_unix_nanos, last_trade_zone, parse_ib_contract_with_last_trade_zone,
-        parse_spread_instrument_any,
+        equity_size_precision, expiry_timestring_to_unix_nanos, last_trade_zone,
+        parse_ib_contract_with_last_trade_zone, parse_spread_instrument_any,
     },
 };
 

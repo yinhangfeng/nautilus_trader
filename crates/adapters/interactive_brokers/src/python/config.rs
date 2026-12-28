@@ -335,7 +335,7 @@ impl InteractiveBrokersInstrumentProviderConfig {
     /// Creates a new `InteractiveBrokersInstrumentProviderConfig` instance.
     #[new]
     #[gen_stub(override_return_type(type_repr = "typing.Self", imports = ("typing",)))]
-    #[pyo3(signature = (symbology_method=None, load_ids=None, load_contracts=None, min_expiry_days=None, max_expiry_days=None, build_options_chain=None, build_futures_chain=None, cache_validity_days=None, convert_exchange_to_mic_venue=None, symbol_to_mic_venue=None, filter_sec_types=None, filter_callable=None, cache_path=None, futures_year_digits=None, share_class_space=None))]
+    #[pyo3(signature = (symbology_method=None, load_ids=None, load_contracts=None, min_expiry_days=None, max_expiry_days=None, build_options_chain=None, build_futures_chain=None, cache_validity_days=None, convert_exchange_to_mic_venue=None, symbol_to_mic_venue=None, filter_sec_types=None, filter_callable=None, cache_path=None, futures_year_digits=None, share_class_space=None, fractional_share_sizes=None))]
     #[allow(clippy::too_many_arguments)]
     fn py_new(
         py: Python<'_>,
@@ -354,6 +354,7 @@ impl InteractiveBrokersInstrumentProviderConfig {
         cache_path: Option<String>,
         futures_year_digits: Option<u8>,
         share_class_space: Option<bool>,
+        fractional_share_sizes: Option<bool>,
     ) -> PyResult<Self> {
         let futures_year_digits = futures_year_digits
             .map(FuturesYearDigits::try_from)
@@ -395,6 +396,7 @@ impl InteractiveBrokersInstrumentProviderConfig {
             cache_path,
             futures_year_digits,
             share_class_space: share_class_space.unwrap_or(true),
+            fractional_share_sizes: fractional_share_sizes.unwrap_or(false),
         };
 
         config.validate().map_err(config_error_to_pyvalue_err)?;
@@ -410,6 +412,12 @@ impl InteractiveBrokersInstrumentProviderConfig {
     #[getter]
     fn share_class_space(&self) -> bool {
         self.share_class_space
+    }
+
+    /// Returns whether stocks IB trades in fractions keep fractions of a share.
+    #[getter]
+    fn fractional_share_sizes(&self) -> bool {
+        self.fractional_share_sizes
     }
 
     /// Returns the symbology method.

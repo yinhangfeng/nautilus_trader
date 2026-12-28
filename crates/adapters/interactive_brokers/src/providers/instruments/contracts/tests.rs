@@ -96,6 +96,37 @@ fn test_unmarked_occ_listing_uses_the_latest_definition(
 }
 
 #[rstest]
+#[case::default(false, 0, "1")]
+#[case::fractional(true, 6, "1.000000")]
+fn test_stock_size_precision_follows_fractional_share_sizes(
+    #[case] fractional_share_sizes: bool,
+    #[case] size_precision: u8,
+    #[case] size_increment: &str,
+) {
+    let provider =
+        InteractiveBrokersInstrumentProvider::new(InteractiveBrokersInstrumentProviderConfig {
+            fractional_share_sizes,
+            ..Default::default()
+        })
+        .unwrap();
+    let details = ibapi::contracts::ContractDetails {
+        min_size: Some(0.0001),
+        size_increment: Some(0.0001),
+        ..sub_dollar_stock_details()
+    };
+
+    let instrument = provider
+        .parse_contract_detail(
+            &contract_details_row(details),
+            InstrumentId::from("SNDL.XNAS"),
+        )
+        .unwrap();
+
+    assert_eq!(instrument.size_precision(), size_precision);
+    assert_eq!(instrument.size_increment().to_string(), size_increment);
+}
+
+#[rstest]
 fn test_occ_listing_seed_and_concurrent_loads_keep_the_reporting_instrument() {
     let provider = InteractiveBrokersInstrumentProvider::new(
         InteractiveBrokersInstrumentProviderConfig::default(),
