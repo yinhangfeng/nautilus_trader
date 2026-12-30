@@ -20,9 +20,12 @@ use nautilus_model::{
 use rstest::rstest;
 
 use super::*;
-use crate::providers::instruments::tests::{
-    SMART_BAG_CONTRACT_ID, contract_details_row, create_test_instrument, proto_varint,
-    read_proto_varint, serve_contract_details_without_details, sub_dollar_stock_details,
+use crate::{
+    providers::instruments::tests::{
+        SMART_BAG_CONTRACT_ID, contract_details_row, create_test_instrument, proto_varint,
+        read_proto_varint, serve_contract_details_without_details, sub_dollar_stock_details,
+    },
+    stubs::{contract_data_frame, contract_data_frames, default_provider},
 };
 
 fn opra_option_contract_details(mut contract: Contract) -> ibapi::contracts::ContractDetails {
@@ -55,10 +58,7 @@ fn test_unmarked_occ_listing_uses_the_latest_definition(
     #[case] alias_id: &str,
     #[values(false, true)] cache_details: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let reported_id = InstrumentId::from(reported_id);
     let alias_id = InstrumentId::from(alias_id);
     let details = opra_option_contract_details(Contract::default());
@@ -128,10 +128,7 @@ fn test_stock_size_precision_follows_fractional_share_sizes(
 
 #[rstest]
 fn test_occ_listing_seed_and_concurrent_loads_keep_the_reporting_instrument() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let owner = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let alias = InstrumentId::from("AAPL  270115P00155000.XCBO");
     let row = contract_details_row(opra_option_contract_details(Contract::default()));
@@ -192,10 +189,7 @@ async fn test_occ_listing_requires_one_complete_qualification(
     let client = ibapi::Client::connect(&address.to_string(), 7)
         .await
         .unwrap();
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let filters = exchange.map(|exchange| HashMap::from([("exchange".into(), exchange.into())]));
 
     let result = provider
@@ -287,10 +281,8 @@ async fn serve_occ_qualification(
             proto_bytes_field(&mut details, 2, b"0.01");
             proto_varint_field(&mut details, 5, 1);
             proto_bytes_field(&mut details, 19, b"AAPL");
-            let mut row = request.clone();
-            proto_bytes_field(&mut row, 2, &contract);
-            proto_bytes_field(&mut row, 3, &details);
-            socket.write_all(&proto_frame(210, &row)).await.unwrap();
+            let row = contract_data_frame(request_id, &contract, &details);
+            socket.write_all(&row).await.unwrap();
         }
         let message_id = if complete { 252 } else { 210 };
         socket
@@ -304,10 +296,7 @@ async fn serve_occ_qualification(
 #[rstest]
 #[tokio::test]
 async fn test_spread_refuses_a_different_contract_id_for_its_held_leg() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let leg = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let other = InstrumentId::from("AAPL  270115P00160000.OPRA");
     let spread = create_spread_instrument_id(&[(leg, 1), (other, -1)]).unwrap();
@@ -347,10 +336,7 @@ async fn test_spread_refuses_a_different_contract_id_for_its_held_leg() {
 #[rstest]
 #[tokio::test]
 async fn test_spread_rebuild_keeps_its_seeded_leg_definition_and_route() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let leg = InstrumentId::from("AAPL  270115P00155000.XCBO");
     let other = InstrumentId::from("AAPL  270115P00160000.XCBO");
     let spread = create_spread_instrument_id(&[(leg, 1), (other, -1)]).unwrap();
@@ -418,10 +404,7 @@ async fn test_spread_rebuild_keeps_its_seeded_leg_definition_and_route() {
 async fn test_spread_builds_sharing_a_deadline_stop_waiting_for_held_leg_details() {
     use crate::stubs::{IbExchange, with_ib_replay};
 
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let leg = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let other = InstrumentId::from("AAPL  270115P00160000.OPRA");
     let spreads = [
@@ -490,10 +473,7 @@ async fn test_spread_builds_sharing_a_deadline_stop_waiting_for_held_leg_details
 async fn test_cached_spread_builds_after_held_leg_deadline() {
     use crate::stubs::{IbExchange, with_ib_replay};
 
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let slow = InstrumentId::from("AAPL  270115P00150000.OPRA");
     let first = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let second = InstrumentId::from("AAPL  270115P00160000.OPRA");
@@ -573,10 +553,7 @@ async fn test_regression_bag_uses_exact_cached_legs_for_error_200(#[case] refuse
 
     use crate::stubs::{accept_fake_tws, error_frame, frame_message_id, read_ib_frame};
 
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let first = opra_option_contract_details(Contract::default());
     let mut second = first.clone();
     second.contract.contract_id = 12_346;
@@ -699,10 +676,7 @@ fn continuous_future_contract() -> Contract {
 
 #[rstest]
 fn test_continuous_future_is_not_cached_under_the_front_month_contract_id() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let continuous_id = InstrumentId::from("ES.XCME");
     let details = ibapi::contracts::ContractDetails {
         contract: continuous_future_contract(),
@@ -724,10 +698,7 @@ fn test_continuous_future_is_not_cached_under_the_front_month_contract_id() {
 
 #[rstest]
 fn test_continuous_future_resolves_by_symbology_not_front_month_contract_id() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     provider
         .contract_id_to_instrument_id
         .insert(515_416_632, InstrumentId::from("ESZ6.XCME"));
@@ -751,10 +722,7 @@ fn test_option_underlying_uses_contract_id_mapping(
     #[case] known: bool,
     #[values(false, true)] cache: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let underlying_id = InstrumentId::from("AAPL.NASDAQ");
 
     if known {
@@ -795,10 +763,7 @@ fn test_option_underlying_uses_contract_id_mapping(
 
 #[rstest]
 fn test_qualified_opra_details_preserve_canonical_instrument_identity() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let requested_id = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let request = provider
         .resolve_contract_for_instrument(requested_id)
@@ -880,10 +845,7 @@ fn test_cache_instrument_keys_only_identifying_contract_ids(
     #[case] security_type: SecurityType,
     #[case] keyed: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::new(Symbol::from("AAPL"), Venue::from("SMART"));
     let contract = Contract {
         contract_id: SMART_BAG_CONTRACT_ID,
@@ -1069,8 +1031,8 @@ async fn serve_nokia_contract_details(
     use tokio::io::AsyncWriteExt;
 
     use crate::stubs::{
-        accept_fake_tws, error_frame, frame_message_id, proto_bytes_field, proto_frame,
-        proto_varint_field, read_ib_frame,
+        accept_fake_tws, error_frame, frame_message_id, proto_bytes_field, proto_varint_field,
+        read_ib_frame,
     };
 
     let mut socket = accept_fake_tws(&listener).await;
@@ -1115,13 +1077,7 @@ async fn serve_nokia_contract_details(
             proto_bytes_field(&mut details, 12, b"Europe/Helsinki");
             proto_bytes_field(&mut details, 24, b"1");
             proto_bytes_field(&mut details, 25, b"1");
-            let mut data = Vec::new();
-            proto_varint_field(&mut data, 1, request_id);
-            proto_bytes_field(&mut data, 2, &contract);
-            proto_bytes_field(&mut data, 3, &details);
-            let mut end = Vec::new();
-            proto_varint_field(&mut end, 1, request_id);
-            vec![proto_frame(210, &data), proto_frame(252, &end)]
+            contract_data_frames(request_id, &contract, &details).to_vec()
         } else {
             vec![error_frame(
                 request_id as i32,
@@ -1147,10 +1103,7 @@ async fn test_fetch_contract_details_requests_stock_by_local_symbol() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_nokia_contract_details(listener));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("NOA3.HEX");
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -1280,11 +1233,7 @@ async fn serve_futures_contract_details(
                 proto_varint_field(&mut details, 5, 1);
                 proto_bytes_field(&mut details, 24, b"1");
                 proto_bytes_field(&mut details, 25, b"1");
-                let mut data = Vec::new();
-                proto_varint_field(&mut data, 1, request_id);
-                proto_bytes_field(&mut data, 2, &contract);
-                proto_bytes_field(&mut data, 3, &details);
-                responses.push(proto_frame(210, &data));
+                responses.push(contract_data_frame(request_id, &contract, &details));
             }
             let mut end = Vec::new();
             proto_varint_field(&mut end, 1, request_id);
@@ -1667,10 +1616,7 @@ fn test_contract_qualification_orders_primary_requests_before_fallbacks(
     #[case] exchange: Option<&str>,
     #[case] exchanges: &[&str],
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let plan = contract_qualification(
         provider.symbology,
         InstrumentId::from("GCZ26.GLBX"),
@@ -1765,10 +1711,7 @@ async fn test_fetch_contract_details_keeps_cached_contract_priority(
         false,
         None,
     ));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("AAPL.XNAS");
     provider.insert_test_instrument(create_test_instrument(instrument_id), 265_598, 1);
     provider.insert_test_contract(
@@ -1850,10 +1793,7 @@ async fn test_fetch_contract_details_retries_unsettled_instrument_id_after_inter
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_futures_contract_details(listener, Vec::new(), 322));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("XXZ26.CME");
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -1961,8 +1901,8 @@ async fn serve_local_symbol_listing_off_venue(
     use tokio::io::AsyncWriteExt;
 
     use crate::stubs::{
-        accept_fake_tws, error_frame, frame_message_id, proto_bytes_field, proto_frame,
-        proto_varint_field, read_ib_frame,
+        accept_fake_tws, error_frame, frame_message_id, proto_bytes_field, proto_varint_field,
+        read_ib_frame,
     };
 
     let mut socket = accept_fake_tws(&listener).await;
@@ -2008,13 +1948,7 @@ async fn serve_local_symbol_listing_off_venue(
             proto_bytes_field(&mut details, 12, b"Europe/Zurich");
             proto_bytes_field(&mut details, 24, b"1");
             proto_bytes_field(&mut details, 25, b"1");
-            let mut data = Vec::new();
-            proto_varint_field(&mut data, 1, request_id);
-            proto_bytes_field(&mut data, 2, &contract);
-            proto_bytes_field(&mut data, 3, &details);
-            let mut end = Vec::new();
-            proto_varint_field(&mut end, 1, request_id);
-            vec![proto_frame(210, &data), proto_frame(252, &end)]
+            contract_data_frames(request_id, &contract, &details).to_vec()
         } else {
             vec![error_frame(
                 request_id as i32,
@@ -2039,10 +1973,7 @@ async fn test_fetch_contract_details_tries_next_exchange_after_direct_local_symb
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_local_symbol_listing_off_venue(listener));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("NESN.XSWX");
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -2099,10 +2030,7 @@ async fn test_fetch_contract_details_routes_stock_off_its_primary_exchange_direc
         mexi_listing,
         None,
     ));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from(instrument_id);
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -2143,10 +2071,7 @@ async fn test_smart_stock_lookup_requires_one_confirmed_listing(
     #[case] responses: &[usize],
     #[case] error: Option<&str>,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let id = InstrumentId::from("SPY.ARCA");
     let filters = HashMap::from([("exchange".to_string(), "SMART".to_string())]);
     let mut exchanges: Vec<crate::stubs::IbExchange> = serde_json::from_str(include_str!(
@@ -2205,10 +2130,7 @@ async fn test_get_position_instrument_requests_smart_first(
         listener,
         requested_exchanges.len(),
     ));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = Contract {
         contract_id: 692_808_279,
         symbol: ibapi::contracts::Symbol::from("AAPL"),
@@ -2253,10 +2175,7 @@ async fn test_fetch_contract_details_requests_hkfe_index_option_after_futures_op
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_contract_details_without_details(listener, 2));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
         .await
@@ -2286,10 +2205,7 @@ async fn test_fetch_contract_details_requests_hkfe_index_option_after_futures_op
 // replaces its contract nor maps its contract ID to the ID
 #[rstest]
 fn test_process_contract_details_keeps_first_listing_contract_for_one_id() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let usd = sub_dollar_stock_details();
     let mut cad = sub_dollar_stock_details();
     cad.contract.contract_id = 532_640_894;
@@ -2343,10 +2259,7 @@ fn resolve_contract_for_instrument_unsets_magnified_strike(
     #[case] price_magnifier: i32,
     #[case] expected_strike: Option<f64>,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("OZCF7 C0450.CBOT");
     let contract = Contract {
         contract_id: 896_736_796,
@@ -2389,10 +2302,7 @@ async fn test_fetch_contract_details_requests_refused_instrument_id_after_it_exp
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_futures_contract_details(listener, Vec::new(), 200));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("XXZ26.CME");
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -2437,10 +2347,7 @@ async fn test_fetch_contract_details_failed_held_contract_request_leaves_lookup_
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_futures_contract_details(listener, Vec::new(), 200));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("XXZ26.CME");
     provider.insert_test_contract(
         instrument_id,
@@ -2489,10 +2396,7 @@ async fn test_fetch_contract_details_forced_success_forgets_refusal() {
         vec![(("ESZ6", "ES", "CME"), vec![ES])],
         200,
     ));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("ESZ26.CME");
     let forced = HashMap::from([("force_instrument_update".to_string(), "true".to_string())]);
 
@@ -2574,7 +2478,7 @@ async fn serve_chain_contract_details(
 
     use crate::stubs::{
         accept_fake_tws, error_frame, frame_message_id, proto_bytes_field, proto_double_field,
-        proto_frame, proto_varint_field, read_ib_frame,
+        proto_varint_field, read_ib_frame,
     };
 
     let mut socket = accept_fake_tws(&listener).await;
@@ -2652,14 +2556,8 @@ async fn serve_chain_contract_details(
         proto_bytes_field(&mut details, 19, symbol.as_bytes());
         proto_bytes_field(&mut details, 24, b"1");
         proto_bytes_field(&mut details, 25, b"1");
-        let mut data = Vec::new();
-        proto_varint_field(&mut data, 1, request_id);
-        proto_bytes_field(&mut data, 2, &contract);
-        proto_bytes_field(&mut data, 3, &details);
-        let mut end = Vec::new();
-        proto_varint_field(&mut end, 1, request_id);
 
-        for response in [proto_frame(210, &data), proto_frame(252, &end)] {
+        for response in contract_data_frames(request_id, &contract, &details) {
             socket.write_all(&response).await.unwrap();
         }
     }
@@ -2792,10 +2690,7 @@ async fn test_fetch_contract_details_requests_refused_instrument_id_after_clear(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_futures_contract_details(listener, Vec::new(), 200));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("XXZ26.CME");
 
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -2889,10 +2784,7 @@ async fn test_load_reported_contracts_requests_refused_contract_id_after_it_expi
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_lookup_failures(listener, 200, None));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = refused_contract();
     let timeout = Duration::from_secs(5);
 
@@ -2999,10 +2891,7 @@ async fn test_refusals_end_with_the_link_session_or_epoch(#[case] restored: Opti
     let server = tokio::spawn(serve_refusals_then_link_change(
         listener, change_rx, restored,
     ));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = refused_contract();
     let instrument_id = InstrumentId::from("XXZ26.CME");
     let timeout = Duration::from_secs(5);
@@ -3059,10 +2948,7 @@ async fn test_clear_forgets_refused_contract_id() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(serve_lookup_failures(listener, 200, None));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = refused_contract();
     let timeout = Duration::from_secs(5);
 
@@ -3097,10 +2983,7 @@ async fn test_load_reported_contracts_shares_failure(#[case] code: i32, #[case] 
     let (allow_reply, reply) = tokio::sync::oneshot::channel();
     let gate = LookupReplyGate { received, reply };
     let server = tokio::spawn(serve_lookup_failures(listener, code, Some(gate)));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = refused_contract();
     let timeout = Duration::from_secs(5);
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -3142,10 +3025,7 @@ async fn test_load_reported_contracts_rechecks_failure_mid_list() {
     let second_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let second_address = second_listener.local_addr().unwrap();
     let second_server = tokio::spawn(serve_lookup_failures(second_listener, 200, None));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let first_contract = refused_contract();
     let second_contract = Contract {
         contract_id: 1_235,
@@ -3206,10 +3086,7 @@ async fn test_load_reported_contracts_drops_pre_clear_failure(
     let fresh_address = fresh_listener.local_addr().unwrap();
     let fresh_code = if code == 200 { 322 } else { 200 };
     let fresh_server = tokio::spawn(serve_lookup_failures(fresh_listener, fresh_code, None));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = refused_contract();
     let timeout = Duration::from_secs(5);
     let client = ibapi::Client::connect(&address.to_string(), 7)
@@ -3286,10 +3163,7 @@ async fn test_load_reported_contracts_loaded_id_takes_precedence(#[case] success
     let (allow_refusal, reply) = tokio::sync::oneshot::channel();
     let gate = LookupReplyGate { received, reply };
     let fresh_server = tokio::spawn(serve_lookup_failures(fresh_listener, 200, Some(gate)));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let contract = Contract {
         contract_id: 265_598,
         security_type: Some(SecurityType::Stock),
@@ -3362,10 +3236,7 @@ async fn test_fetch_contract_details_drops_pre_clear_failure(#[case] code: i32) 
     let (allow_reply, reply) = tokio::sync::oneshot::channel();
     let gate = LookupReplyGate { received, reply };
     let server = tokio::spawn(serve_lookup_failures(listener, code, Some(gate)));
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("ZZZQ.XNAS");
     let client = ibapi::Client::connect(&address.to_string(), 7)
         .await
@@ -3543,10 +3414,7 @@ fn put_spread_id(legs: &[(InstrumentId, i32, u32)]) -> InstrumentId {
 #[rstest]
 #[tokio::test]
 async fn test_recovers_uncorrelated_bag_under_remapped_legacy_legs() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let legacy_legs = restore_put_legs(&provider, "XCBO");
     let legacy_id = put_spread_id(&legacy_legs);
     let mut spread = nautilus_model::instruments::stubs::option_spread();
@@ -3615,10 +3483,7 @@ async fn test_occ_option_listing_request_takes_only_an_unheld_contract_id(
     #[case] loaded_venues: &[&str],
     #[case] reported_venue: &str,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let symbol = Symbol::from("AAPL  270115P00155000");
     let exchanges = put_details_replay(&vec![vec![PUT_LEGS[0]]; venues.len()]);
     crate::stubs::with_ib_replay(exchanges, async |client| {
@@ -3676,10 +3541,7 @@ async fn test_occ_option_listing_request_takes_only_an_unheld_contract_id(
 async fn test_occ_option_listing_request_answered_for_another_contract_fails(
     #[case] rows: Vec<(i32, u32)>,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let alias_id = InstrumentId::from("AAPL  270115P00155000.XCBO");
 
     let error = crate::stubs::with_ib_replay(put_details_replay(&[rows]), async |client| {
@@ -3701,10 +3563,7 @@ async fn test_occ_option_listing_request_answered_for_another_contract_fails(
 
 #[tokio::test]
 async fn test_occ_option_listing_request_refuses_incomplete_qualification() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let alias_id = InstrumentId::from("AAPL  270115P00155000.XCBO");
     let mut exchanges = put_details_replay(&[vec![(12_345, 155)]]);
     exchanges[1].responses[1][4..8].copy_from_slice(&210_i32.to_be_bytes());
@@ -3736,10 +3595,7 @@ async fn test_occ_option_listing_request_refuses_incomplete_qualification() {
 
 #[tokio::test]
 async fn test_spread_build_refuses_held_leg_answered_with_another_contract() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let legs = restore_put_legs(&provider, "XCBO");
     let spread_id = put_spread_id(&legs);
     let mut answers = put_spread_answers(spread_id, &legs);
@@ -3780,10 +3636,7 @@ async fn test_spread_build_keeps_cached_leg_definition(
     #[case] force_instrument_update: bool,
     #[case] expected_underlying: Option<InstrumentId>,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let legs = restore_put_legs(&provider, "XCBO");
     let spread_id = put_spread_id(&legs);
     let exchanges = put_details_replay(&put_spread_answers(spread_id, &legs));
@@ -3828,10 +3681,7 @@ async fn test_restored_leg_details_keep_the_contract_id_mapping(
     #[case] leg_holds_contract: bool,
     #[case] position_covered: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let legs = restore_put_legs(&provider, leg_venue);
     let (leg_id, contract_id, _) = legs[0];
     let owner_id = InstrumentId::new(leg_id.symbol, Venue::from(owner_venue));
@@ -3908,10 +3758,7 @@ fn test_received_occ_listing_takes_only_an_unheld_contract_id(
     #[case] published: bool,
     #[case] owner: Option<bool>,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let details = opra_option_contract_details(Contract::default());
     let opra_id = InstrumentId::from("AAPL  270115P00155000.OPRA");
     let alias_id = InstrumentId::from("AAPL  270115P00155000.XCBO");
@@ -3944,10 +3791,7 @@ fn test_received_occ_listing_takes_only_an_unheld_contract_id(
 
 #[rstest]
 fn test_occ_listing_seed_preserves_provenance_and_the_cached_definition() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let details = opra_option_contract_details(Contract::default());
     let alias_id = InstrumentId::from("AAPL  270115P00155000.XCBO");
     let owner_id = InstrumentId::new(alias_id.symbol, Venue::from("OPRA"));
@@ -3993,10 +3837,7 @@ fn test_received_instrument_takes_the_contract_id_as_the_latest_write(
     #[case] earlier: &str,
     #[case] later: &str,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let (earlier, later) = (InstrumentId::from(earlier), InstrumentId::from(later));
     provider.add_cached_instruments([received_instrument(earlier, false)]);
 
@@ -4012,10 +3853,7 @@ fn test_received_instrument_takes_the_contract_id_as_the_latest_write(
 #[rstest]
 #[tokio::test]
 async fn test_spread_fresh_leg_qualifies_after_held_leg_deadline() {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let [(slow, _, _), (cached, _, _)] = restore_put_legs(&provider, "OPRA").try_into().unwrap();
     let cached_details = contract_details_row(put_details(12_346, 160));
     provider
@@ -4071,10 +3909,7 @@ fn test_occ_option_listing_racing_an_opra_load_preserves_the_first_owner() {
     let alias_id = InstrumentId::from("AAPL  270115P00155000.XCBO");
 
     for _ in 0..1_000 {
-        let provider = InteractiveBrokersInstrumentProvider::new(
-            InteractiveBrokersInstrumentProviderConfig::default(),
-        )
-        .unwrap();
+        let provider = default_provider();
         let barrier = std::sync::Barrier::new(2);
 
         let alias_loaded = std::thread::scope(|scope| {
@@ -4113,10 +3948,7 @@ fn test_startup_resolves_bag_from_spread_definition_in_nautilus_cache(
     #[case] conflicting_alias: bool,
     #[case] qualified_by_id: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let legs = restore_put_legs(&provider, "XCBO");
     let (long_leg, long_contract_id, _) = legs[0];
     let (_, short_contract_id, _) = legs[1];
@@ -4190,10 +4022,7 @@ fn test_position_report_coverage_excludes_forex(
     #[case] security_type: Option<SecurityType>,
     #[case] expected: bool,
 ) {
-    let provider = InteractiveBrokersInstrumentProvider::new(
-        InteractiveBrokersInstrumentProviderConfig::default(),
-    )
-    .unwrap();
+    let provider = default_provider();
     let instrument_id = InstrumentId::from("EUR/USD.IDEALPRO");
 
     if security_type.is_some() {
