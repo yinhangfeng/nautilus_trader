@@ -41,6 +41,7 @@ use ustr::Ustr;
 use super::{
     api::{OrderApi, PortfolioApi},
     config::StrategyConfig,
+    order_submission_gate::OrderSubmissionGate,
 };
 
 /// Completes trader shutdown after the indicated strategy has stopped.
@@ -80,6 +81,7 @@ pub struct StrategyCore {
     pub(crate) market_exit_timer_name: Ustr,
     pub(crate) market_exit_tag: Ustr,
     stop_dependencies: Option<StopDependencies>,
+    pub(crate) order_submission_gate: OrderSubmissionGate,
 }
 
 impl Debug for StrategyCore {
@@ -206,6 +208,7 @@ impl StrategyCore {
             market_exit_timer_name,
             market_exit_tag: Ustr::from("MARKET_EXIT"),
             stop_dependencies: None,
+            order_submission_gate: OrderSubmissionGate::default(),
         })
     }
 

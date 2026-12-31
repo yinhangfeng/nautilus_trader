@@ -41,6 +41,10 @@ use binding::{
     StrategyPortfolioBinding, StrategyPositionBinding, StrategyQueryBinding,
 };
 pub use config::{ImportableStrategyConfig, StrategyConfig};
+pub mod order_submission_gate;
+pub use order_submission_gate::{
+    OrderSubmissionGate, OrderSubmissionGateMode, StrategyOrderSubmissionGateBinding,
+};
 use nautilus_common::{
     actor::{
         Actor, DataActor,
@@ -153,6 +157,72 @@ pub trait Strategy: DataActor {
         Self: StrategyExternalOrderBinding,
     {
         self.binding_set_external_order_instrument_ids(instrument_ids)
+    }
+
+    /// Returns the current order submission gate mode for this strategy.
+    fn order_submission_gate_mode(&self) -> OrderSubmissionGateMode
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_order_submission_gate_mode()
+    }
+
+    /// Sets the order submission gate mode for this strategy.
+    ///
+    /// The default `Live` mode leaves order commands unchanged. `Prepare` rejects every
+    /// order-mutating call before execution commands are created while still allowing cancels
+    /// and queries. `Authorized` additionally requires explicit client order ID authorization.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the gate cannot be updated.
+    fn set_order_submission_gate_mode(
+        &mut self,
+        mode: OrderSubmissionGateMode,
+    ) -> anyhow::Result<()>
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_set_order_submission_gate_mode(mode)
+    }
+
+    /// Authorizes one client order ID for the `Authorized` gate mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the authorization table is full.
+    fn authorize_order_submission(
+        &mut self,
+        client_order_id: ClientOrderId,
+    ) -> anyhow::Result<()>
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_authorize_order_submission(client_order_id)
+    }
+
+    /// Revokes a client order ID authorization, returning whether it was present.
+    fn revoke_order_submission(&mut self, client_order_id: ClientOrderId) -> bool
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_revoke_order_submission(client_order_id)
+    }
+
+    /// Clears every authorized client order ID.
+    fn clear_order_submissions(&mut self)
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_clear_order_submissions();
+    }
+
+    /// Returns whether `client_order_id` is currently authorized.
+    fn is_order_submission_authorized(&self, client_order_id: ClientOrderId) -> bool
+    where
+        Self: StrategyOrderSubmissionGateBinding,
+    {
+        self.binding_is_order_submission_authorized(client_order_id)
     }
 
     /// Returns the runtime strategy ID, when configured or registered.
@@ -1501,6 +1571,10 @@ fn modify_order_with_causation<T>(
 where
     T: Strategy + StrategyNative + ?Sized,
 {
+    StrategyNative::strategy_core(strategy)
+        .order_submission_gate
+        .check_order("modify_order", &client_order_id)?;
+
     let (trader_id, strategy_id) = {
         let core = StrategyNative::strategy_core_mut(strategy);
         (registered_trader_id(core)?, registered_strategy_id(core)?)
@@ -1658,6 +1732,11 @@ where
         client_id: Option<ClientId>,
         params: Option<Params>,
     ) -> anyhow::Result<()> {
+        let client_order_ids: Vec<_> = orders.iter().map(Order::client_order_id).collect();
+        StrategyNative::strategy_core(self)
+            .order_submission_gate
+            .check_orders("submit_order_list", &client_order_ids)?;
+
         if orders.is_empty() {
             anyhow::bail!("OrderList denied: no orders to submit");
         }
@@ -1801,6 +1880,14 @@ where
         client_id: Option<ClientId>,
         params: Option<Params>,
     ) -> anyhow::Result<()> {
+        let client_order_ids: Vec<_> = updates
+            .iter()
+            .map(|(client_order_id, _, _, _)| *client_order_id)
+            .collect();
+        StrategyNative::strategy_core(self)
+            .order_submission_gate
+            .check_orders("modify_orders", &client_order_ids)?;
+
         if updates.is_empty() {
             anyhow::bail!("Cannot batch modify empty order list");
         }
@@ -2335,6 +2422,8 @@ where
         params: Option<Params>,
     ) -> anyhow::Result<()> {
         let core = StrategyNative::strategy_core_mut(self);
+        core.order_submission_gate
+            .check_internal_order("close_position")?;
 
         if position.is_closed() {
             log::warn!("Cannot close position (already closed): {}", position.id);
@@ -2376,6 +2465,9 @@ where
         quote_quantity: Option<bool>,
         params: Option<Params>,
     ) -> anyhow::Result<()> {
+        StrategyNative::strategy_core(self)
+            .order_submission_gate
+            .check_internal_order("close_all_positions")?;
         let core = StrategyNative::strategy_core_mut(self);
         let strategy_id = registered_strategy_id(core)?;
         let cache = core.cache_ref();
@@ -3068,6 +3160,10 @@ pub(super) fn submit_order_native<T>(
 where
     T: Strategy + StrategyNative + ?Sized,
 {
+    StrategyNative::strategy_core(strategy)
+        .order_submission_gate
+        .check_order("submit_order", &order.client_order_id())?;
+
     let core = StrategyNative::strategy_core_mut(strategy);
 
     let trader_id = registered_trader_id(core)?;

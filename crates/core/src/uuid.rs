@@ -20,6 +20,7 @@
 #![allow(clippy::clone_on_copy)]
 
 use std::{
+    cell::Cell,
     ffi::CStr,
     fmt::{Debug, Display},
     hash::Hash,
@@ -36,6 +37,43 @@ use crate::hex::{DECODE_NIBBLE, ENCODE_PAIR};
 
 /// The maximum length of ASCII characters for a `UUID4` string value (includes null terminator).
 pub(crate) const UUID4_LEN: usize = 37;
+
+thread_local! {
+    // Thread-local SplitMix64 state used only while a deterministic backtest scope is active.
+    static DETERMINISTIC_UUID_STATE: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Seeds thread-local deterministic UUID generation for the current thread.
+///
+/// While set, [`UUID4::new`] and [`UUID4::new_bytes`] draw from a deterministic SplitMix64
+/// stream instead of OS randomness. This is intended for reproducible backtest runs on a
+/// single thread; call [`clear_deterministic_uuid_seed`] when the scope ends.
+pub fn set_deterministic_uuid_seed(seed: u64) {
+    DETERMINISTIC_UUID_STATE.with(|state| state.set(Some(seed)));
+}
+
+/// Clears thread-local deterministic UUID generation for the current thread.
+pub fn clear_deterministic_uuid_seed() {
+    DETERMINISTIC_UUID_STATE.with(|state| state.set(None));
+}
+
+/// Returns whether thread-local deterministic UUID generation is active.
+#[must_use]
+pub fn is_deterministic_uuid_seed_active() -> bool {
+    DETERMINISTIC_UUID_STATE.with(Cell::get).is_some()
+}
+
+fn next_deterministic_u64(state: &Cell<Option<u64>>) -> u64 {
+    let mut value = state
+        .get()
+        .expect("deterministic UUID state must be initialized");
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    state.set(Some(value));
+    let mut z = value;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
 
 /// Represents a Universally Unique Identifier (UUID)
 /// version 4 based on a 128-bit label as specified in RFC 4122.
@@ -71,6 +109,21 @@ impl UUID4 {
     #[must_use]
     pub fn new_bytes() -> [u8; 16] {
         let mut bytes = [0_u8; 16];
+
+        let seeded = DETERMINISTIC_UUID_STATE.with(|state| {
+            if state.get().is_none() {
+                return false;
+            }
+            let hi = next_deterministic_u64(state);
+            let lo = next_deterministic_u64(state);
+            bytes[..8].copy_from_slice(&hi.to_be_bytes());
+            bytes[8..].copy_from_slice(&lo.to_be_bytes());
+            true
+        });
+        if seeded {
+            set_v4_bits(&mut bytes);
+            return bytes;
+        }
 
         #[cfg(all(feature = "simulation", madsim))]
         {
@@ -410,6 +463,21 @@ mod tests {
 
         assert_eq!(first, repeated);
         assert_ne!(first, different);
+    }
+
+    #[rstest]
+    fn test_deterministic_uuid_seed_is_reproducible_and_can_clear() {
+        set_deterministic_uuid_seed(42);
+        let first: Vec<_> = (0..4).map(|_| UUID4::new()).collect();
+        set_deterministic_uuid_seed(42);
+        let repeated: Vec<_> = (0..4).map(|_| UUID4::new()).collect();
+        set_deterministic_uuid_seed(43);
+        let different: Vec<_> = (0..4).map(|_| UUID4::new()).collect();
+        assert_eq!(first, repeated);
+        assert_ne!(first, different);
+        assert!(is_deterministic_uuid_seed_active());
+        clear_deterministic_uuid_seed();
+        assert!(!is_deterministic_uuid_seed_active());
     }
 
     #[rstest]

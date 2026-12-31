@@ -120,8 +120,8 @@ use crate::{
         Backend, Callback, Event, Maintenance, call_aggregate_hook, call_logged, call_specific_hook,
     },
     strategy::{
-        BatchModifyOrder, ImportableStrategyConfig, ManagedTimer, StopStep, Strategy,
-        StrategyConfig, StrategyCore, StrategyNative, begin_market_exit,
+        BatchModifyOrder, ImportableStrategyConfig, ManagedTimer, OrderSubmissionGateMode,
+        StopStep, Strategy, StrategyConfig, StrategyCore, StrategyNative, begin_market_exit,
         begin_market_exit_finalize, begin_stop, cancel_algo_orders_on_start, complete_market_exit,
         complete_stop, maintain_order_event, maintain_position_event, managed_timer,
         market_exit_finished, route_time_event,
@@ -1726,6 +1726,61 @@ impl PyStrategy {
         let mut inner = self.inner_mut()?;
         DataActorNative::core_mut(&mut inner.core).register_indicator_for_bars(bar_type, indicator);
         Ok(())
+    }
+
+    /// Returns the strategy order submission gate mode.
+    #[getter]
+    #[pyo3(name = "order_submission_gate_mode")]
+    fn py_order_submission_gate_mode(&self) -> PyResult<String> {
+        let inner = self.inner()?;
+        Ok(Strategy::order_submission_gate_mode(&*inner)
+            .as_str()
+            .to_string())
+    }
+
+    /// Sets the strategy order submission gate mode (`live`, `prepare`, or `authorized`).
+    #[pyo3(name = "set_order_submission_gate_mode")]
+    fn py_set_order_submission_gate_mode(&mut self, mode: &str) -> PyResult<()> {
+        let parsed = OrderSubmissionGateMode::parse(mode).ok_or_else(|| {
+            to_pyvalue_err(format!(
+                "invalid order submission gate mode '{mode}'; expected live, prepare, or authorized"
+            ))
+        })?;
+        let mut inner = self.inner_mut()?;
+        Strategy::set_order_submission_gate_mode(&mut *inner, parsed).map_err(to_pyruntime_err)
+    }
+
+    /// Authorizes one client order ID for the `authorized` gate mode.
+    #[pyo3(name = "authorize_order_submission")]
+    fn py_authorize_order_submission(&mut self, client_order_id: ClientOrderId) -> PyResult<()> {
+        let mut inner = self.inner_mut()?;
+        Strategy::authorize_order_submission(&mut *inner, client_order_id)
+            .map_err(to_pyruntime_err)
+    }
+
+    /// Revokes one client order ID authorization, returning whether it was present.
+    #[pyo3(name = "revoke_order_submission")]
+    fn py_revoke_order_submission(&mut self, client_order_id: ClientOrderId) -> PyResult<bool> {
+        let mut inner = self.inner_mut()?;
+        Ok(Strategy::revoke_order_submission(&mut *inner, client_order_id))
+    }
+
+    /// Clears every authorized client order ID.
+    #[pyo3(name = "clear_order_submissions")]
+    fn py_clear_order_submissions(&mut self) -> PyResult<()> {
+        let mut inner = self.inner_mut()?;
+        Strategy::clear_order_submissions(&mut *inner);
+        Ok(())
+    }
+
+    /// Returns whether a client order ID is currently authorized.
+    #[pyo3(name = "is_order_submission_authorized")]
+    fn py_is_order_submission_authorized(&self, client_order_id: ClientOrderId) -> PyResult<bool> {
+        let inner = self.inner()?;
+        Ok(Strategy::is_order_submission_authorized(
+            &*inner,
+            client_order_id,
+        ))
     }
 
     #[pyo3(name = "submit_order")]

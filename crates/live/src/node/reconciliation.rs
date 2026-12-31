@@ -209,6 +209,7 @@ impl LiveNode {
     ) -> Option<OrderReportTask> {
         match result {
             OrderReportResult::Open(result) => {
+                let orders_total = result.reports.len();
                 let client_refs = exec_client_refs(&self.exec_clients);
                 let reconciliation = self.exec_manager.reconcile_open_order_reports(
                     &result.check,
@@ -218,6 +219,14 @@ impl LiveNode {
                     &client_refs,
                 );
                 self.process_reconciliation_events(&reconciliation.events);
+                self.runtime_reconciliation_report(
+                    "runtime_open_orders",
+                    orders_total,
+                    0,
+                    0,
+                    reconciliation.events.len(),
+                    Vec::new(),
+                );
 
                 if reconciliation.targeted_queries.is_empty() {
                     return None;
@@ -241,9 +250,22 @@ impl LiveNode {
                 planned_client_order_ids,
                 results,
             } => {
+                let orders_total = results.len();
                 self.exec_manager
                     .remove_targeted_order_queries(&planned_client_order_ids);
+                let applied_events = results
+                    .iter()
+                    .filter(|result| result.has_report())
+                    .count();
                 self.handle_targeted_order_report_result(results);
+                self.runtime_reconciliation_report(
+                    "runtime_targeted_orders",
+                    orders_total,
+                    0,
+                    0,
+                    applied_events,
+                    Vec::new(),
+                );
                 None
             }
         }
@@ -331,6 +353,7 @@ impl LiveNode {
             mut position_result,
             reports,
         } = result;
+        let reports_count: usize = reports.values().map(Vec::len).sum();
         let mut venue_reports = IndexMap::new();
         for report in &position_result.reports {
             venue_reports
@@ -419,6 +442,14 @@ impl LiveNode {
         );
 
         self.process_reconciliation_events(&events);
+        self.runtime_reconciliation_report(
+            "runtime_position_fills",
+            0,
+            reports_count,
+            0,
+            events.len(),
+            Vec::new(),
+        );
     }
 
     fn apply_position_fill_report(

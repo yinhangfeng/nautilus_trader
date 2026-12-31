@@ -89,7 +89,10 @@ use crate::{
         LiveDataEngineConfig, LiveExecutionEngineConfig, LiveNodeConfig, LiveRiskEngineConfig,
         PluginConfig,
     },
-    node::{LiveNode, LiveNodeHandle, NodeRunMode, ProcessOwner, config::RoutingConfig},
+    node::{
+        LiveNode, LiveNodeHandle, NodeRunMode, ProcessOwner, ReconciliationReport,
+        config::RoutingConfig,
+    },
     python::config::{coerce_json_config, json_value_to_py},
 };
 
@@ -927,6 +930,13 @@ impl PyLiveNode {
     #[pyo3(name = "is_running")]
     fn py_is_running(&self) -> bool {
         self.handle.is_running()
+    }
+
+    /// Returns the most recent reconciliation report, if any.
+    #[getter]
+    #[pyo3(name = "last_reconciliation_report")]
+    fn py_last_reconciliation_report(&self) -> PyResult<Option<ReconciliationReport>> {
+        Ok(self.node()?.last_reconciliation_report().cloned())
     }
 
     /// Returns the cache shared with the kernel and registered components.
@@ -2301,6 +2311,25 @@ impl PyLiveNodeBuilder {
     #[pyo3(name = "with_reconciliation_lookback_mins")]
     fn py_with_reconciliation_lookback_mins(&self, mins: u32) -> PyResult<Self> {
         self.update_builder(|builder| builder.with_reconciliation_lookback_mins(mins))
+    }
+
+    /// Registers a callback invoked for each completed reconciliation report.
+    #[pyo3(name = "with_reconciliation_callback")]
+    fn py_with_reconciliation_callback(&self, callback: Py<PyAny>) -> PyResult<Self> {
+        let mut operation = self.begin_operation()?;
+        let builder = operation.take_builder()?;
+        let updated = builder.with_reconciliation_callback(move |report| {
+            Python::attach(|py| match Py::new(py, report.clone()) {
+                Ok(py_report) => {
+                    if let Err(e) = callback.bind(py).call1((py_report,)) {
+                        log::error!("Reconciliation callback failed: {e}");
+                    }
+                }
+                Err(e) => log::error!("Failed to build reconciliation report object: {e}"),
+            });
+        });
+        operation.complete(updated);
+        Ok(self.shared())
     }
 
     #[pyo3(name = "with_cache_config")]

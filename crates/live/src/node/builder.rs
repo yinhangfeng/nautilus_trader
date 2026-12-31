@@ -47,7 +47,8 @@ use nautilus_system::{
 use nautilus_trading::ImportableControllerConfig;
 
 use super::{
-    LiveNode, LiveNodeHandle, ProcessOwner,
+    LiveNode, LiveNodeHandle, ProcessOwner, ReconciliationCallback,
+    reconciliation_report::ReconciliationReport,
     config::{
         LiveDataEngineConfig, LiveExecutionEngineConfig, LiveNodeConfig, LiveRiskEngineConfig,
         RoutingConfig, SubmissionRecoveryPolicy, validate_live_environment,
@@ -96,6 +97,7 @@ pub struct LiveNodeBuilder {
     external_msgbus_factory: Option<Box<dyn MessageBusBackingFactory>>,
     external_msgbus_egress: Option<Box<dyn MessageBusExternalEgress>>,
     external_msgbus_ingress: Option<ExternalMessageBusIngress>,
+    reconciliation_callback: Option<ReconciliationCallback>,
 }
 
 impl Debug for LiveNodeBuilder {
@@ -124,6 +126,10 @@ impl Debug for LiveNodeBuilder {
             .field(
                 "external_msgbus_ingress",
                 &self.external_msgbus_ingress.is_some(),
+            )
+            .field(
+                "reconciliation_callback",
+                &self.reconciliation_callback.is_some(),
             )
             .finish_non_exhaustive()
     }
@@ -174,6 +180,7 @@ impl LiveNodeBuilder {
             external_msgbus_factory: None,
             external_msgbus_egress: None,
             external_msgbus_ingress: None,
+            reconciliation_callback: None,
         }
     }
 
@@ -250,6 +257,20 @@ impl LiveNodeBuilder {
     #[must_use]
     pub fn with_reconciliation_lookback_mins(mut self, mins: u32) -> Self {
         self.config.exec_engine.reconciliation_lookback_mins = Some(mins);
+        self
+    }
+
+    /// Registers a callback invoked for each completed reconciliation report.
+    ///
+    /// The callback runs synchronously on the node thread; callers must keep it
+    /// bounded and non-blocking. Reports are also retained in a bounded ring
+    /// accessible through [`LiveNode::last_reconciliation_report`].
+    #[must_use]
+    pub fn with_reconciliation_callback<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(&ReconciliationReport) + 'static,
+    {
+        self.reconciliation_callback = Some(ReconciliationCallback::new(callback));
         self
     }
 
@@ -625,6 +646,7 @@ impl LiveNodeBuilder {
             exec_clients,
             socket_registry,
             external_ingress,
+            self.reconciliation_callback.take(),
             Rc::clone(process_owner),
         );
         node.load_configured_plugins()?;

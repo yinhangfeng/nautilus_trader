@@ -67,7 +67,7 @@ use nautilus_trading::{
 };
 #[cfg(feature = "examples")]
 use nautilus_trading::{Strategy, StrategyNative};
-use pyo3::prelude::*;
+use pyo3::{prelude::*, types::{PyDict, PyDictMethods}};
 use rust_decimal::Decimal;
 
 use super::{modules::pyobject_to_simulation_module_handle, node::create_importable_component};
@@ -482,6 +482,29 @@ impl PyBacktestEngine {
     #[pyo3(name = "get_result")]
     fn py_get_result(&self) -> PyResult<BacktestResult> {
         self.0.try_get_result().map_err(to_pyruntime_err)
+    }
+
+    /// Returns the reproducibility manifest for the last run.
+    #[pyo3(name = "get_reproducibility_manifest")]
+    fn py_get_reproducibility_manifest(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let manifest = self
+            .0
+            .reproducibility_manifest()
+            .map_err(to_pyruntime_err)?;
+        let dict = PyDict::new(py);
+        dict.set_item("schema", manifest.schema)?;
+        dict.set_item("engine_version", manifest.engine_version)?;
+        dict.set_item("seed", manifest.seed)?;
+        dict.set_item("data_hash", manifest.data_hash)?;
+        dict.set_item("params_hash", manifest.params_hash)?;
+        dict.set_item(
+            "run_id",
+            manifest.run_id.map(|run_id| run_id.to_string()),
+        )?;
+        dict.set_item("canonical_schema", manifest.canonical_schema)?;
+        dict.set_item("canonical_digest", manifest.canonical_digest)?;
+        dict.set_item("artifact_digest", manifest.artifact_digest)?;
+        Ok(dict.unbind())
     }
 
     /// Clears all data from the engine.

@@ -101,6 +101,7 @@ pub fn live(_: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     client::responses::register(m)?;
     m.add_class::<client::PyClientCache>()?;
     m.add_class::<client::ClientOutput>()?;
+    m.add_class::<crate::node::ReconciliationReport>()?;
     m.add_class::<node::PyLiveNode>()?;
     m.add_class::<node::PyLiveNodeHandle>()?;
     m.add_class::<node::PyLiveNodeBuilder>()?;

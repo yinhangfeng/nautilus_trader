@@ -96,6 +96,12 @@ pub struct BacktestEngineConfig {
     pub logging: LoggerConfig,
     /// The unique instance identifier for the kernel.
     pub instance_id: Option<UUID4>,
+    /// Optional deterministic seed for reproducible backtest identifier generation.
+    ///
+    /// When set, thread-local UUID generation for the run is drawn from a deterministic
+    /// SplitMix64 stream seeded with this value, and a reproducibility manifest can be
+    /// requested from the engine. When unset, behavior is unchanged.
+    pub seed: Option<u64>,
     /// The timeout for all clients to connect and initialize.
     #[builder(default = Duration::from_mins(1))]
     pub timeout_connection: Duration,

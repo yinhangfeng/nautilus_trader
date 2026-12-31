@@ -90,6 +90,7 @@ impl BacktestEngineConfig {
         controller = None,
         streaming = None,
         catalogs = None,
+        seed = None,
     ))]
     #[expect(clippy::too_many_arguments)]
     fn py_new(
@@ -115,6 +116,7 @@ impl BacktestEngineConfig {
         controller: Option<ImportableControllerConfig>,
         streaming: Option<StreamingConfig>,
         catalogs: Option<Vec<DataCatalogConfig>>,
+        seed: Option<u64>,
     ) -> PyResult<Self> {
         let defaults = Self::default();
 
@@ -158,6 +160,7 @@ impl BacktestEngineConfig {
             delay_post_stop,
             logging: logging.unwrap_or_default(),
             instance_id,
+            seed: seed.or(defaults.seed),
             cache,
             msgbus,
             data_engine,
@@ -174,6 +177,12 @@ impl BacktestEngineConfig {
     #[pyo3(name = "trader_id")]
     fn py_trader_id(&self) -> TraderId {
         self.trader_id
+    }
+
+    #[getter]
+    #[pyo3(name = "seed")]
+    const fn py_seed(&self) -> Option<u64> {
+        self.seed
     }
 
     #[getter]

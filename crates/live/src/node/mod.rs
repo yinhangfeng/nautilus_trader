@@ -152,6 +152,7 @@ pub mod config;
 mod metrics;
 mod queue;
 mod reconciliation;
+pub mod reconciliation_report;
 mod state;
 
 #[cfg(feature = "plugin")]
@@ -170,6 +171,7 @@ use reconciliation::{
     OrderReportTask, PositionFillReportResult, PositionReportTask, PositionReportTaskResult,
     ReconciliationCheckIntervals, ReconciliationCheckState, ReportTaskOutcome,
 };
+pub use reconciliation_report::ReconciliationReport;
 use state::{EngineConnectionStatus, RunningTransition};
 pub use state::{LiveNodeHandle, NodeRunMode, NodeState};
 
@@ -186,6 +188,28 @@ static NODE_PROCESS_OWNED: AtomicBool = AtomicBool::new(false);
 type StreamProcessorCallback = dyn Fn(&dyn Any, &serde_json::Value) -> anyhow::Result<()> + 'static;
 
 struct StreamProcessor(Box<StreamProcessorCallback>);
+
+/// Node-level callback invoked for each completed reconciliation report.
+pub(crate) struct ReconciliationCallback(Box<dyn Fn(&ReconciliationReport) + 'static>);
+
+impl ReconciliationCallback {
+    fn new<F>(callback: F) -> Self
+    where
+        F: Fn(&ReconciliationReport) + 'static,
+    {
+        Self(Box::new(callback))
+    }
+
+    fn call(&self, report: &ReconciliationReport) {
+        (self.0)(report);
+    }
+}
+
+impl Debug for ReconciliationCallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReconciliationCallback(<callback>)")
+    }
+}
 
 impl Debug for StreamProcessor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -214,6 +238,10 @@ pub struct LiveNode {
     cache_database_factory: Option<Box<dyn CacheDatabaseFactory>>,
     external_msgbus: Option<ExternalMessageBusIngress>,
     stream_processors: Vec<StreamProcessor>,
+    reconciliation_callback: Option<ReconciliationCallback>,
+    reconciliation_reports: VecDeque<ReconciliationReport>,
+    last_reconciliation_report: Option<ReconciliationReport>,
+    reconciliation_generation: u64,
     shutdown_deadline: Option<dst::time::Instant>,
     #[cfg(feature = "plugin")]
     plugins: plugin::NodePlugins,
@@ -237,6 +265,7 @@ impl LiveNode {
         exec_clients: Vec<LiveExecutionClient>,
         socket_registry: SocketReconnectRegistry,
         external_msgbus: Option<ExternalMessageBusIngress>,
+        reconciliation_callback: Option<ReconciliationCallback>,
         process_owner: Rc<ProcessOwner>,
     ) -> Self {
         for client in &exec_clients {
@@ -267,6 +296,10 @@ impl LiveNode {
             cache_database_factory: None,
             external_msgbus,
             stream_processors: Vec::new(),
+            reconciliation_callback,
+            reconciliation_reports: VecDeque::new(),
+            last_reconciliation_report: None,
+            reconciliation_generation: 0,
             shutdown_deadline: None,
             #[cfg(feature = "plugin")]
             plugins: plugin::NodePlugins,
@@ -327,6 +360,7 @@ impl LiveNode {
             exec_manager,
             Vec::new(),
             SocketReconnectRegistry::default(),
+            None,
             None,
             process_owner,
         );
@@ -884,6 +918,62 @@ impl LiveNode {
         );
     }
 
+    fn emit_reconciliation_report(&mut self, mut report: ReconciliationReport) {
+        const MAX_RETAINED_REPORTS: usize = 64;
+
+        self.reconciliation_generation = self.reconciliation_generation.saturating_add(1);
+        report.generation = self.reconciliation_generation;
+        if self.reconciliation_reports.len() >= MAX_RETAINED_REPORTS {
+            self.reconciliation_reports.pop_front();
+        }
+        self.reconciliation_reports.push_back(report.clone());
+        self.last_reconciliation_report = Some(report.clone());
+        if let Some(callback) = &self.reconciliation_callback {
+            callback.call(&report);
+        }
+    }
+
+    fn runtime_reconciliation_report(
+        &mut self,
+        phase: &str,
+        orders_total: usize,
+        fills_total: usize,
+        positions_total: usize,
+        applied_events: usize,
+        unresolved_positions: Vec<String>,
+    ) {
+        let ts = self.kernel.clock.borrow().timestamp_ns().as_u64();
+        let status = if unresolved_positions.is_empty() {
+            "ok"
+        } else {
+            "failed"
+        };
+        let rejected_actions = unresolved_positions.clone();
+        self.emit_reconciliation_report(ReconciliationReport {
+            generation: 0,
+            phase: phase.to_string(),
+            status: status.to_string(),
+            ts_event: ts,
+            ts_init: ts,
+            client_id: None,
+            venue: None,
+            account_id: None,
+            orders_total,
+            fills_total,
+            positions_total,
+            applied_events,
+            external_orders_registered: 0,
+            unresolved_positions,
+            rejected_actions,
+        });
+    }
+
+    /// Returns the most recent reconciliation report, if any.
+    #[must_use]
+    pub const fn last_reconciliation_report(&self) -> Option<&ReconciliationReport> {
+        self.last_reconciliation_report.as_ref()
+    }
+
     /// Performs startup reconciliation to align internal state with venue state.
     ///
     /// This method queries each execution client for mass status (orders, fills, positions)
@@ -900,6 +990,15 @@ impl LiveNode {
                 .portfolio
                 .borrow_mut()
                 .initialize_wallet_orders()?;
+            let ts = self.kernel.clock.borrow().timestamp_ns().as_u64();
+            self.emit_reconciliation_report(ReconciliationReport {
+                generation: 0,
+                phase: "startup_complete".to_string(),
+                status: "skipped".to_string(),
+                ts_event: ts,
+                ts_init: ts,
+                ..Default::default()
+            });
             return Self::check_startup_callbacks();
         }
 
@@ -923,6 +1022,7 @@ impl LiveNode {
 
         let timeout = self.config.timeout_reconciliation;
         let start = dst::time::Instant::now();
+        let startup_start_generation = self.reconciliation_generation;
         let client_ids = self.kernel.exec_engine.borrow().client_ids();
         for client_id in client_ids {
             Self::check_startup_callbacks()?;
@@ -992,6 +1092,40 @@ impl LiveNode {
             color = LogColor::Blue
         );
 
+        let startup_reports: Vec<ReconciliationReport> = self
+            .reconciliation_reports
+            .iter()
+            .filter(|report| {
+                report.generation > startup_start_generation
+                    && report.phase == "startup_mass_status"
+            })
+            .cloned()
+            .collect();
+        let mut summary = ReconciliationReport {
+            generation: 0,
+            phase: "startup_complete".to_string(),
+            status: "ok".to_string(),
+            ts_event: self.kernel.clock.borrow().timestamp_ns().as_u64(),
+            ts_init: 0,
+            ..Default::default()
+        };
+        summary.ts_init = summary.ts_event;
+        for report in startup_reports {
+            summary.orders_total += report.orders_total;
+            summary.fills_total += report.fills_total;
+            summary.positions_total += report.positions_total;
+            summary.applied_events += report.applied_events;
+            summary.external_orders_registered += report.external_orders_registered;
+            summary
+                .unresolved_positions
+                .extend(report.unresolved_positions);
+            summary.rejected_actions.extend(report.rejected_actions);
+            if report.status != "ok" {
+                summary.status = "failed".to_string();
+            }
+        }
+        self.emit_reconciliation_report(summary);
+
         Self::check_startup_callbacks()
     }
 
@@ -1030,11 +1164,38 @@ impl LiveNode {
             "Execution client {client_id} disappeared during startup reconciliation",
         );
 
-        anyhow::ensure!(
-            result.unresolved_positions.is_empty(),
-            "Unresolved positions during startup reconciliation for {client_id}: {}",
-            result.unresolved_positions.join("; "),
-        );
+        let ts = self.kernel.clock.borrow().timestamp_ns().as_u64();
+        let external_orders_registered = result.external_orders.len();
+        let mut report = ReconciliationReport {
+            generation: 0,
+            phase: "startup_mass_status".to_string(),
+            status: if result.unresolved_positions.is_empty() {
+                "ok".to_string()
+            } else {
+                "failed".to_string()
+            },
+            ts_event: ts,
+            ts_init: ts,
+            client_id: Some(client_id.to_string()),
+            venue: Some(mass_status.venue.to_string()),
+            account_id: Some(mass_status.account_id.to_string()),
+            orders_total: mass_status.order_reports().len(),
+            fills_total: mass_status.fill_reports().values().map(Vec::len).sum(),
+            positions_total: mass_status.position_reports().values().map(Vec::len).sum(),
+            applied_events: result.events.len(),
+            external_orders_registered,
+            unresolved_positions: result.unresolved_positions.clone(),
+            rejected_actions: result.unresolved_positions.clone(),
+        };
+
+        if !result.unresolved_positions.is_empty() {
+            let message = format!(
+                "Unresolved positions during startup reconciliation for {client_id}: {}",
+                result.unresolved_positions.join("; ")
+            );
+            self.emit_reconciliation_report(report);
+            anyhow::bail!(message);
+        }
 
         if result.events.is_empty() {
             log_info!(
@@ -1072,6 +1233,8 @@ impl LiveNode {
             }
         }
 
+        report.status = "ok".to_string();
+        self.emit_reconciliation_report(report);
         Ok(())
     }
 

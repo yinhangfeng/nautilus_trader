@@ -31,7 +31,8 @@ use nautilus_model::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-const CANONICAL_SCHEMA: &str = "nautilus-backtest-result/v1";
+/// Version identifier of the canonical backtest result schema.
+pub const CANONICAL_SCHEMA: &str = "nautilus-backtest-result/v1";
 const METADATA_KEYS: &[&str] = &["exec_algorithm_params", "info"];
 const UNORDERED_ARRAY_KEYS: &[&str] = &[
     "accounts",

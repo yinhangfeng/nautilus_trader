@@ -57,9 +57,13 @@ use nautilus_common::{
     timer::{TimeEvent, TimeEventCallback, TimeEventHandler},
 };
 use nautilus_core::{
-    DurationNanos, UUID4, UnixNanos, datetime::unix_nanos_to_iso8601,
-    string::formatting::Separable, time::nanos_since_unix_epoch,
+    DurationNanos, UUID4, UnixNanos,
+    datetime::unix_nanos_to_iso8601,
+    string::formatting::Separable,
+    time::nanos_since_unix_epoch,
+    uuid::{clear_deterministic_uuid_seed, set_deterministic_uuid_seed},
 };
+use serde::Serialize;
 use nautilus_data::client::DataClientAdapter;
 use nautilus_execution::models::fill::FillModelHandle;
 use nautilus_model::{
@@ -89,8 +93,8 @@ use crate::{
     exchange::{SettlementScope, SimulatedExchange},
     execution_client::BacktestExecutionClient,
     result::{
-        BacktestResult, CanonicalBacktestResult, CanonicalBacktestState, CanonicalDiagnostic,
-        CanonicalDiagnosticCode, CanonicalRunOutcome,
+        BacktestResult, CANONICAL_SCHEMA, CanonicalBacktestResult, CanonicalBacktestState,
+        CanonicalDiagnostic, CanonicalDiagnosticCode, CanonicalRunOutcome,
     },
 };
 
@@ -99,6 +103,29 @@ const SKIPPED_PRECISION_MISMATCH: &str = "execution.skipped_precision_mismatch";
 const SHUTDOWN_REASON: &str = "shutdown.reason";
 #[cfg(feature = "streaming")]
 const CATALOG_READ_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Deterministic reproducibility manifest for a completed backtest run.
+#[derive(Clone, Debug, Serialize)]
+pub struct BacktestReproducibilityManifest {
+    /// Manifest schema identifier.
+    pub schema: String,
+    /// Engine crate version.
+    pub engine_version: String,
+    /// Deterministic seed configured for the run, if any.
+    pub seed: Option<u64>,
+    /// Digest of the replayed input data (blake3).
+    pub data_hash: String,
+    /// Digest of run parameters and registered component identities (blake3).
+    pub params_hash: String,
+    /// Deterministic run UUID, when a run has started.
+    pub run_id: Option<UUID4>,
+    /// Canonical result schema identifier.
+    pub canonical_schema: String,
+    /// Digest of the canonical result projection.
+    pub canonical_digest: String,
+    /// Digest additionally binding the raw run identity, distinguishing seeds.
+    pub artifact_digest: String,
+}
 
 /// Core backtesting engine for running event-driven strategy backtests on historical data.
 ///
@@ -142,6 +169,7 @@ pub struct BacktestEngine {
     precision_skip_warned: Cell<bool>,
     funding_error: Option<String>,
     terminal_error: Option<TerminalRunError>,
+    data_hasher: Option<blake3::Hasher>,
 }
 
 impl Debug for BacktestEngine {
@@ -166,6 +194,13 @@ impl BacktestEngine {
         let mut cache_config = config.cache.unwrap_or_default();
         cache_config.drop_instruments_on_reset = false;
         config.cache = Some(cache_config);
+
+        if let Some(seed) = config.seed {
+            set_deterministic_uuid_seed(seed);
+        } else {
+            clear_deterministic_uuid_seed();
+        }
+        let data_hasher = config.seed.map(|_| blake3::Hasher::new());
 
         let kernel = NautilusKernel::new("BacktestEngine".to_string(), config.clone())?;
         let instance_id = kernel.instance_id;
@@ -212,6 +247,7 @@ impl BacktestEngine {
             precision_skip_warned: Cell::new(false),
             funding_error: None,
             terminal_error: None,
+            data_hasher,
         })
     }
 
@@ -522,6 +558,17 @@ impl BacktestEngine {
 
         let stream_name =
             self.register_added_data(data.iter().map(DataRef::from), client_id, validate)?;
+        if let Some(mut hasher) = self.data_hasher.take() {
+            let mut hash_result = Ok(());
+            for item in &data {
+                if let Err(error) = hash_data_item(&mut hasher, item) {
+                    hash_result = Err(error);
+                    break;
+                }
+            }
+            self.data_hasher = Some(hasher);
+            hash_result?;
+        }
         self.data_iterator.add_data(&stream_name, data, true);
         self.replay_metadata.unsorted = !sort;
 
@@ -549,6 +596,19 @@ impl BacktestEngine {
             client_id,
             validate,
         )?;
+        if let Some(mut hasher) = self.data_hasher.take() {
+            let mut hash_result = Ok(());
+            for index in 0..data.len() {
+                if let Some(item) = data.get(index)
+                    && let Err(error) = hash_data_item(&mut hasher, &item.to_owned_data())
+                {
+                    hash_result = Err(error);
+                    break;
+                }
+            }
+            self.data_hasher = Some(hasher);
+            hash_result?;
+        }
         self.data_iterator.add_data_batch(&stream_name, data, true);
         self.replay_metadata.unsorted = !sort;
 
@@ -1009,6 +1069,10 @@ impl BacktestEngine {
         run_config_id: Option<String>,
         clocks: &ClockSnapshot,
     ) -> anyhow::Result<()> {
+        if let Some(seed) = self.config.seed {
+            set_deterministic_uuid_seed(seed);
+        }
+
         self.set_instrument_expiration_timers()?;
 
         if self.initial_instruments.is_none() {
@@ -1817,6 +1881,9 @@ impl BacktestEngine {
         log::info!("Reset");
 
         if result.is_ok() {
+            if let Some(seed) = self.config.seed {
+                set_deterministic_uuid_seed(seed);
+            }
             self.terminal_error = None;
             self.panicked = false;
         }
@@ -1943,6 +2010,7 @@ impl BacktestEngine {
         metadata.ts_first = None;
         metadata.ts_last = None;
         metadata.unsorted = false;
+        self.data_hasher = self.config.seed.map(|_| blake3::Hasher::new());
     }
 
     #[cfg(feature = "streaming")]
@@ -2021,6 +2089,9 @@ impl BacktestEngine {
         }
 
         self.kernel.dispose();
+        if self.config.seed.is_some() {
+            clear_deterministic_uuid_seed();
+        }
         clear_command_queues();
 
         if let Err(e) = actor::clear_callbacks() {
@@ -2207,6 +2278,85 @@ impl BacktestEngine {
             accounts,
             portfolio_snapshots,
             statistics,
+        })
+    }
+
+    /// Returns a reproducibility manifest for the last run.
+    ///
+    /// Includes the engine version, configured seed, input data digest, parameter/component
+    /// digest, run ID, canonical result digest, and an artifact digest bound to the raw run ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the canonical result cannot be computed or serialized.
+    pub fn reproducibility_manifest(&self) -> anyhow::Result<BacktestReproducibilityManifest> {
+        let canonical = self.get_canonical_result()?;
+        let canonical_digest = canonical.digest()?;
+        let data_hash = match &self.data_hasher {
+            Some(hasher) => {
+                format!("blake3:{}", hasher.clone().finalize().to_hex())
+            }
+            None => "blake3:unavailable".to_string(),
+        };
+
+        let mut venues: Vec<String> = self.venues.keys().map(ToString::to_string).collect();
+        venues.sort();
+        let cache = self.kernel.cache.borrow();
+        let mut instruments: Vec<String> = cache
+            .instrument_ids(None)
+            .into_iter()
+            .map(ToString::to_string)
+            .collect();
+        instruments.sort();
+        drop(cache);
+        let trader = self.kernel.trader.borrow();
+        let mut actors: Vec<String> = trader.actor_ids().into_iter().map(|id| id.to_string()).collect();
+        actors.sort();
+        let mut strategies: Vec<String> = trader
+            .strategy_ids()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        strategies.sort();
+        let mut exec_algorithms: Vec<String> = trader
+            .exec_algorithm_ids()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        exec_algorithms.sort();
+        drop(trader);
+
+        let params_payload = serde_json::json!({
+            "seed": self.config.seed,
+            "trader_id": self.config.trader_id.to_string(),
+            "venues": venues,
+            "instruments": instruments,
+            "actors": actors,
+            "strategies": strategies,
+            "exec_algorithms": exec_algorithms,
+        });
+        let params_bytes = serde_json::to_vec(&params_payload)?;
+        let params_hash = format!("blake3:{}", blake3::hash(&params_bytes).to_hex());
+
+        let run_id = self.run_id;
+        let artifact_payload = serde_json::json!({
+            "seed": self.config.seed,
+            "run_id": run_id.map(|id| id.to_string()),
+            "canonical_digest": canonical_digest,
+        });
+        let artifact_bytes = serde_json::to_vec(&artifact_payload)?;
+        let artifact_digest = format!("blake3:{}", blake3::hash(&artifact_bytes).to_hex());
+
+        Ok(BacktestReproducibilityManifest {
+            schema: "nautilus-backtest-reproducibility/v1".to_string(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
+            seed: self.config.seed,
+            data_hash,
+            params_hash,
+            run_id,
+            canonical_schema: CANONICAL_SCHEMA.to_string(),
+            canonical_digest,
+            artifact_digest,
         })
     }
 
@@ -3521,6 +3671,21 @@ fn is_defi(data: DataRef<'_>) -> bool {
 fn is_index_reference(data: DataRef<'_>) -> bool {
     matches!(data, DataRef::IndexPrice(_))
         || matches!(data, DataRef::Bar(bar) if bar.bar_type.spec().price_type == PriceType::Index)
+}
+
+impl Drop for BacktestEngine {
+    fn drop(&mut self) {
+        if self.config.seed.is_some() {
+            clear_deterministic_uuid_seed();
+        }
+    }
+}
+
+fn hash_data_item(hasher: &mut blake3::Hasher, item: &Data) -> anyhow::Result<()> {
+    let bytes = serde_json::to_vec(item)?;
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update(&bytes);
+    Ok(())
 }
 
 #[cfg(test)]
