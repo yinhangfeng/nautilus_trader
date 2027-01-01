@@ -90,6 +90,7 @@ tokio-tungstenite = { workspace = true }
 tokio-util = { workspace = true }
 ustr = { workspace = true }
 zeroize = { workspace = true }
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 
 arrow = { workspace = true, optional = true }
 pyo3 = { workspace = true, optional = true }

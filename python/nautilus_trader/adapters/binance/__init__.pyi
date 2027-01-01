@@ -11,6 +11,9 @@ import pandas as pd
 
 from nautilus_trader import model
 from nautilus_trader import network
+from nautilus_trader.adapters.binance.archive import (
+    load_binance_kline_archive as load_binance_kline_archive,
+)
 from nautilus_trader.adapters.binance.instruments import (
     load_binance_instruments as load_binance_instruments,
 )
@@ -41,6 +44,7 @@ __all__ = [
     "decode_binance_spot_client_order_id",
     "get_binance_arrow_schema_map",
     "load_binance_instruments",
+    "load_binance_kline_archive",
     "load_binance_order_book_deltas",
 ]
 

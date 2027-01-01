@@ -20,6 +20,7 @@ pub mod enums;
 pub mod factories;
 pub mod types;
 
+mod archive;
 mod data;
 mod instruments;
 
@@ -194,6 +195,7 @@ pub fn binance(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
         instruments::py_load_binance_instruments,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(archive::py_load_binance_kline_archive, m)?)?;
     m.add_function(wrap_pyfunction!(
         data::py_load_binance_order_book_deltas,
         m
