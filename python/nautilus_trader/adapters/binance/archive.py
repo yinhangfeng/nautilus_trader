@@ -21,6 +21,7 @@ from typing import Any
 
 from nautilus_trader._libnautilus.binance import BinanceProductType
 from nautilus_trader._libnautilus.binance import _load_binance_kline_archive
+from nautilus_trader._libnautilus.binance import _load_binance_kline_rest
 
 
 async def load_binance_kline_archive(
@@ -74,4 +75,37 @@ async def load_binance_kline_archive(
         size_precision,
         proxy_url,
         base_url,
+    )
+
+
+async def load_binance_kline_rest(
+    product_type: BinanceProductType,
+    bar_type: str,
+    start_ms: int,
+    end_ms: int,
+    price_precision: int,
+    size_precision: int,
+    limit: int | None = None,
+    proxy_url: str | None = None,
+    api_base_url: str | None = None,
+) -> list[Any]:
+    """
+    Fetch Binance klines through the adapter's official REST client.
+
+    This is the fallback path when a daily archive is unavailable or the day has not
+    closed yet. The returned ``BinanceBar`` objects use the adapter's close-time
+    ``ts_event`` and close-boundary ``ts_init`` conventions.
+
+    """
+    return await asyncio.to_thread(
+        _load_binance_kline_rest,
+        product_type,
+        bar_type,
+        start_ms,
+        end_ms,
+        limit,
+        price_precision,
+        size_precision,
+        proxy_url,
+        api_base_url,
     )

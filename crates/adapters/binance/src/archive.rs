@@ -38,7 +38,15 @@ use nautilus_network::http::{HttpClient, HttpResponse};
 use rust_decimal::Decimal;
 use zip::ZipArchive;
 
-use crate::common::{bar::BinanceBar, enums::BinanceProductType, symbol::format_binance_symbol};
+use crate::{
+    common::{
+        bar::BinanceBar,
+        enums::{BinanceEnvironment, BinanceProductType},
+        symbol::format_binance_symbol,
+    },
+    futures::http::{client::BinanceRawFuturesHttpClient, query::BinanceKlinesParams},
+    spot::http::client::BinanceRawSpotHttpClient,
+};
 
 /// Base URL for Binance public historical market data archives.
 pub const BINANCE_ARCHIVE_BASE_URL: &str = "https://data.binance.vision";
@@ -277,6 +285,288 @@ pub async fn download_kline_archive(
         raw_zip,
         bars,
     }))
+}
+
+/// Fetches a bounded kline window through the adapter's official REST client.
+///
+/// This is the fallback path when a daily public archive is unavailable or the requested day has
+/// not closed yet. Spot responses are requested as JSON through [`BinanceRawSpotHttpClient`];
+/// USD-M responses use [`BinanceRawFuturesHttpClient`]. The returned bars use the adapter's
+/// close-time `ts_event` and close-boundary `ts_init` conventions.
+///
+/// # Errors
+///
+/// Returns an error for unsupported arguments, HTTP failures, or malformed kline payloads.
+pub async fn download_kline_rest(
+    product_type: BinanceProductType,
+    bar_type: BarType,
+    start_ms: i64,
+    end_ms: i64,
+    limit: Option<u32>,
+    price_precision: u8,
+    size_precision: u8,
+    proxy_url: Option<&str>,
+    api_base_url: Option<&str>,
+) -> anyhow::Result<Vec<BinanceBar>> {
+    validate_bar_type(bar_type)?;
+    ensure!(
+        start_ms >= 0 && end_ms > start_ms,
+        "invalid REST kline range [{start_ms}, {end_ms})"
+    );
+    let interval = archive_interval(bar_type)?;
+    let symbol = format_binance_symbol(&bar_type.instrument_id());
+    ensure!(
+        !symbol.is_empty()
+            && symbol
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid Binance kline symbol '{symbol}'"
+    );
+    let interval_ns = get_bar_interval_ns(&bar_type).as_u64();
+    let limit = limit.unwrap_or(match product_type {
+        BinanceProductType::UsdM => 1500,
+        _ => 1000,
+    });
+    ensure!(
+        (1..=1500).contains(&limit),
+        "Binance kline REST limit must be 1..=1500"
+    );
+
+    match product_type {
+        BinanceProductType::Spot => {
+            let client = BinanceRawSpotHttpClient::new_with_json_responses(
+                BinanceEnvironment::Live,
+                None,
+                None,
+                api_base_url.map(ToOwned::to_owned),
+                Some(5000),
+                Some(ARCHIVE_TIMEOUT_SECS),
+                proxy_url.map(ToOwned::to_owned),
+                true,
+            )
+            .map_err(|e| anyhow!("failed to build Binance Spot REST client: {e}"))?;
+            let klines = client
+                .klines(
+                    &symbol,
+                    &interval,
+                    Some(start_ms),
+                    Some(end_ms),
+                    Some(limit),
+                )
+                .await
+                .map_err(|e| anyhow!("Binance Spot kline request failed: {e}"))?;
+            spot_klines_to_bars(
+                &klines,
+                bar_type,
+                interval_ns,
+                price_precision,
+                size_precision,
+            )
+        }
+        BinanceProductType::UsdM => {
+            let client = BinanceRawFuturesHttpClient::new(
+                BinanceProductType::UsdM,
+                BinanceEnvironment::Live,
+                None,
+                None,
+                api_base_url.map(ToOwned::to_owned),
+                Some(5000),
+                Some(ARCHIVE_TIMEOUT_SECS),
+                proxy_url.map(ToOwned::to_owned),
+            )
+            .map_err(|e| anyhow!("failed to build Binance USD-M REST client: {e}"))?;
+            let params = BinanceKlinesParams {
+                symbol,
+                interval,
+                start_time: Some(start_ms),
+                end_time: Some(end_ms),
+                limit: Some(limit),
+            };
+            let klines = client
+                .klines(&params)
+                .await
+                .map_err(|e| anyhow!("Binance USD-M kline request failed: {e}"))?;
+            futures_klines_to_bars(
+                &klines,
+                bar_type,
+                interval_ns,
+                price_precision,
+                size_precision,
+            )
+        }
+        other => bail!("Binance kline REST does not support product type {other:?}"),
+    }
+}
+
+fn spot_klines_to_bars(
+    klines: &crate::spot::http::models::BinanceKlines,
+    bar_type: BarType,
+    interval_ns: u64,
+    price_precision: u8,
+    size_precision: u8,
+) -> anyhow::Result<Vec<BinanceBar>> {
+    let price_scale = u32::try_from(-i32::from(klines.price_exponent))
+        .context("invalid Spot kline price exponent")?;
+    let qty_scale = u32::try_from(-i32::from(klines.qty_exponent))
+        .context("invalid Spot kline quantity exponent")?;
+    let mut bars = Vec::with_capacity(klines.klines.len());
+    for kline in &klines.klines {
+        let open_ns = micros_to_ns(kline.open_time, "open_time")?;
+        let close_ns = micros_to_ns(kline.close_time, "close_time")?;
+        let open = spot_price(kline.open_price, price_scale, price_precision)?;
+        let high = spot_price(kline.high_price, price_scale, price_precision)?;
+        let low = spot_price(kline.low_price, price_scale, price_precision)?;
+        let close = spot_price(kline.close_price, price_scale, price_precision)?;
+        let volume_dec =
+            Decimal::try_from_i128_with_scale(i128::from_le_bytes(kline.volume), qty_scale)
+                .context("invalid Spot kline volume")?;
+        let volume = Quantity::from_decimal_dp(volume_dec, size_precision)
+            .map_err(|e| anyhow!("invalid Spot kline volume: {e}"))?;
+        let quote_volume =
+            Decimal::try_from_i128_with_scale(i128::from_le_bytes(kline.quote_volume), price_scale)
+                .context("invalid Spot kline quote volume")?;
+        let taker_buy_base_volume = Decimal::try_from_i128_with_scale(
+            i128::from_le_bytes(kline.taker_buy_base_volume),
+            qty_scale,
+        )
+        .context("invalid Spot kline taker buy base volume")?;
+        let taker_buy_quote_volume = Decimal::try_from_i128_with_scale(
+            i128::from_le_bytes(kline.taker_buy_quote_volume),
+            price_scale,
+        )
+        .context("invalid Spot kline taker buy quote volume")?;
+        let count = u64::try_from(kline.num_trades)
+            .map_err(|_| anyhow!("invalid Spot kline trade count {}", kline.num_trades))?;
+        bars.push(rest_bar(
+            bar_type,
+            open,
+            high,
+            low,
+            close,
+            volume,
+            quote_volume,
+            count,
+            taker_buy_base_volume,
+            taker_buy_quote_volume,
+            open_ns,
+            close_ns,
+            interval_ns,
+        )?);
+    }
+    Ok(bars)
+}
+
+fn spot_price(mantissa: i64, scale: u32, precision: u8) -> anyhow::Result<Price> {
+    let decimal = Decimal::try_from_i128_with_scale(i128::from(mantissa), scale)
+        .context("invalid Spot kline price mantissa")?;
+    Price::from_decimal_dp(decimal, precision).map_err(|e| anyhow!("invalid Spot kline price: {e}"))
+}
+
+fn futures_klines_to_bars(
+    klines: &[crate::futures::http::models::BinanceFuturesKline],
+    bar_type: BarType,
+    interval_ns: u64,
+    price_precision: u8,
+    size_precision: u8,
+) -> anyhow::Result<Vec<BinanceBar>> {
+    let mut bars = Vec::with_capacity(klines.len());
+    for kline in klines {
+        let open_ns = millis_to_ns(kline.open_time, "open_time")?;
+        let close_ns = millis_to_ns(kline.close_time, "close_time")?;
+        let open = parse_price_str(&kline.open, price_precision, "open")?;
+        let high = parse_price_str(&kline.high, price_precision, "high")?;
+        let low = parse_price_str(&kline.low, price_precision, "low")?;
+        let close = parse_price_str(&kline.close, price_precision, "close")?;
+        let volume_dec = parse_decimal_str(&kline.volume, "volume")?;
+        let volume = Quantity::from_decimal_dp(volume_dec, size_precision)
+            .map_err(|e| anyhow!("invalid USD-M kline volume: {e}"))?;
+        let quote_volume = parse_decimal_str(&kline.quote_volume, "quote_volume")?;
+        let taker_buy_base_volume =
+            parse_decimal_str(&kline.taker_buy_base_volume, "taker_buy_base_volume")?;
+        let taker_buy_quote_volume =
+            parse_decimal_str(&kline.taker_buy_quote_volume, "taker_buy_quote_volume")?;
+        let count = u64::try_from(kline.num_trades)
+            .map_err(|_| anyhow!("invalid USD-M kline trade count {}", kline.num_trades))?;
+        bars.push(rest_bar(
+            bar_type,
+            open,
+            high,
+            low,
+            close,
+            volume,
+            quote_volume,
+            count,
+            taker_buy_base_volume,
+            taker_buy_quote_volume,
+            open_ns,
+            close_ns,
+            interval_ns,
+        )?);
+    }
+    Ok(bars)
+}
+
+#[expect(clippy::too_many_arguments)]
+fn rest_bar(
+    bar_type: BarType,
+    open: Price,
+    high: Price,
+    low: Price,
+    close: Price,
+    volume: Quantity,
+    quote_volume: Decimal,
+    count: u64,
+    taker_buy_base_volume: Decimal,
+    taker_buy_quote_volume: Decimal,
+    open_ns: u64,
+    close_ns: u64,
+    interval_ns: u64,
+) -> anyhow::Result<BinanceBar> {
+    let ts_init_ns = open_ns
+        .checked_add(interval_ns)
+        .ok_or_else(|| anyhow!("REST kline close boundary overflow"))?;
+    ensure!(
+        close_ns >= open_ns && close_ns <= ts_init_ns,
+        "REST kline close_time {close_ns} outside bar range [{open_ns}, {ts_init_ns}]"
+    );
+    Ok(BinanceBar::new(
+        bar_type,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        quote_volume,
+        count,
+        taker_buy_base_volume,
+        taker_buy_quote_volume,
+        UnixNanos::new(close_ns),
+        UnixNanos::new(ts_init_ns),
+    ))
+}
+
+fn micros_to_ns(value: i64, field: &str) -> anyhow::Result<u64> {
+    let micros = u64::try_from(value).with_context(|| format!("negative {field}"))?;
+    micros
+        .checked_mul(1_000)
+        .ok_or_else(|| anyhow!("{field} overflow"))
+}
+
+fn millis_to_ns(value: i64, field: &str) -> anyhow::Result<u64> {
+    let millis = u64::try_from(value).with_context(|| format!("negative {field}"))?;
+    millis
+        .checked_mul(1_000_000)
+        .ok_or_else(|| anyhow!("{field} overflow"))
+}
+
+fn parse_price_str(value: &str, precision: u8, field: &str) -> anyhow::Result<Price> {
+    let decimal = parse_decimal_str(value, field)?;
+    Price::from_decimal_dp(decimal, precision)
+        .map_err(|e| anyhow!("invalid REST kline {field}: {e}"))
+}
+
+fn parse_decimal_str(value: &str, field: &str) -> anyhow::Result<Decimal> {
+    Decimal::from_str(value.trim()).with_context(|| format!("invalid REST kline {field} '{value}'"))
 }
 
 fn archive_interval(bar_type: BarType) -> anyhow::Result<String> {
