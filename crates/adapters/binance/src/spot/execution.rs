@@ -233,7 +233,8 @@ impl BinanceSpotExecutionClient {
             config.us,
         )
         .context("failed to construct Binance Spot HTTP client")?
-        .with_retry_config(config.retry_config());
+        .with_retry_config(config.retry_config())
+        .with_extra_headers(&config.extra_headers)?;
         let emitter = ExecutionEventEmitter::new(
             clock,
             core.trader_id,
@@ -258,6 +259,7 @@ impl BinanceSpotExecutionClient {
                     config.transport_backend,
                 )
                 .with_proxy(proxy_url)
+                .with_extra_headers(&config.extra_headers)
                 .with_recv_window(Some(config.recv_window_ms))
                 .with_socket_control(socket_factory.control("binance-spot-trading")),
             )
@@ -1193,6 +1195,7 @@ impl BinanceSpotExecutionClient {
                 .as_ref()
                 .map(|value| value.expose_secret().to_owned()),
         )
+        .with_extra_headers(&self.config.extra_headers)
         .with_socket_control(self.socket_factory.control("binance-spot-user-streams"));
         *self.ws_user_data_client.lock() = Some(ws_user_data.clone());
         ws_user_data

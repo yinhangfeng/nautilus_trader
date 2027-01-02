@@ -234,7 +234,8 @@ impl BinanceFuturesDataClient {
             proxy_url.clone(),
             false, // treat_expired_as_canceled
         )?
-        .with_retry_config(config.retry_config());
+        .with_retry_config(config.retry_config())
+        .with_extra_headers(&config.extra_headers)?;
 
         let market_url = config.base_url_ws.clone().map(|url| {
             if product_type == BinanceProductType::UsdM
@@ -256,6 +257,7 @@ impl BinanceFuturesDataClient {
             config.transport_backend,
         )?
         .with_proxy(proxy_url.clone())
+        .with_extra_headers(&config.extra_headers)
         .with_socket_control(socket_factory.clone(), MARKET_STREAMS_ENDPOINT);
 
         let public_url = config.base_url_ws.clone().map_or_else(
@@ -281,6 +283,7 @@ impl BinanceFuturesDataClient {
             config.transport_backend,
         )?
         .with_proxy(proxy_url)
+        .with_extra_headers(&config.extra_headers)
         .with_socket_control(socket_factory, PUBLIC_STREAMS_ENDPOINT);
 
         let snapshot_pacer = Arc::new(SnapshotPacer::new(SNAPSHOT_WEIGHT_PER_MINUTE));

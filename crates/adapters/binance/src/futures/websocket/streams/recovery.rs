@@ -20,7 +20,7 @@
 //! single long-lived driver task consumes trigger signals from a channel and
 //! serializes concurrent triggers through an internal lock.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use dashmap::DashMap;
@@ -76,6 +76,7 @@ pub(crate) struct WsBuildParams {
     pub private_base_url: String,
     pub transport_backend: TransportBackend,
     pub proxy_url: Option<SecretString>,
+    pub extra_headers: HashMap<String, SecretString>,
     pub socket_factory: SocketControlFactory,
 }
 
@@ -119,6 +120,7 @@ pub(crate) async fn build_and_connect_user_stream(
             .as_ref()
             .map(|value| value.expose_secret().to_owned()),
     )
+    .with_extra_headers(&params.extra_headers)
     .with_socket_control(
         params.socket_factory.clone(),
         "binance-futures-user-streams",
@@ -547,6 +549,7 @@ mod tests {
             private_base_url: "wss://fstream.binance.com".to_string(),
             transport_backend: TransportBackend::default(),
             proxy_url: Some(SecretString::from("http://user:password@proxy:8080")),
+            extra_headers: HashMap::new(),
             socket_factory: SocketControlFactory::new(*BINANCE_CLIENT_ID, Some(*BINANCE_VENUE)),
         };
 
@@ -698,6 +701,7 @@ mod tests {
                 private_base_url: "ws://127.0.0.1:1".to_string(),
                 transport_backend: TransportBackend::default(),
                 proxy_url: None,
+                extra_headers: HashMap::new(),
                 socket_factory: SocketControlFactory::new(*BINANCE_CLIENT_ID, Some(*BINANCE_VENUE)),
             },
             dispatch_ctx,

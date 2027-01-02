@@ -272,7 +272,8 @@ impl BinanceFuturesExecutionClient {
             config.treat_expired_as_canceled,
         )
         .context("failed to construct Binance Futures HTTP client")?
-        .with_retry_config(config.retry_config());
+        .with_retry_config(config.retry_config())
+        .with_extra_headers(&config.extra_headers)?;
 
         let ws_trading_client = if config.use_ws_trading && product_type == BinanceProductType::UsdM
         {
@@ -296,6 +297,7 @@ impl BinanceFuturesExecutionClient {
                     config.transport_backend,
                 )
                 .with_proxy(proxy_url)
+                .with_extra_headers(&config.extra_headers)
                 .with_recv_window(Some(config.recv_window_ms))
                 .with_socket_control(socket_factory.control("binance-futures-trading")),
             )
@@ -1929,6 +1931,7 @@ impl ExecutionClient for BinanceFuturesExecutionClient {
             private_base_url: private_base_url.clone(),
             transport_backend: self.config.transport_backend,
             proxy_url: self.config.proxy_url.clone(),
+            extra_headers: self.config.extra_headers.clone(),
             socket_factory: self.socket_factory.clone(),
         };
 

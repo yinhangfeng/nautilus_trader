@@ -213,7 +213,8 @@ impl BinanceSpotDataClient {
             config.us,
         )?
         .with_us_depth_limit(config.us)
-        .with_retry_config(config.retry_config());
+        .with_retry_config(config.retry_config())
+        .with_extra_headers(&config.extra_headers)?;
 
         let creds = if spot_market_data_mode == BinanceSpotMarketDataMode::Sbe {
             resolve_credentials(api_key, api_secret, config.environment, config.product_type)
@@ -245,6 +246,7 @@ impl BinanceSpotDataClient {
                     config.transport_backend,
                 )?
                 .with_proxy(proxy_url)
+                .with_extra_headers(&config.extra_headers)
                 .with_socket_control(socket_factory, "binance-spot-sbe-data-streams"),
             ),
             BinanceSpotMarketDataMode::Json => SpotWsClient::JsonPublic(
@@ -258,6 +260,7 @@ impl BinanceSpotDataClient {
                     config.transport_backend,
                 )
                 .with_proxy(proxy_url)
+                .with_extra_headers(&config.extra_headers)
                 .with_socket_control(socket_factory, "binance-spot-json-data-streams"),
             ),
         };

@@ -142,6 +142,7 @@ impl BinanceDataClientConfig {
         retry_delay_max_ms = None,
         book_snapshot_timeout_secs = None,
         use_usdm_raw_trades = false,
+        extra_headers = None,
     ))]
     #[expect(clippy::too_many_arguments)]
     fn py_new(
@@ -164,6 +165,7 @@ impl BinanceDataClientConfig {
         retry_delay_max_ms: Option<u64>,
         book_snapshot_timeout_secs: Option<u64>,
         use_usdm_raw_trades: bool,
+        extra_headers: Option<HashMap<String, String>>,
     ) -> PyResult<Self> {
         let defaults = Self::default();
         let config = Self {
@@ -183,6 +185,14 @@ impl BinanceDataClientConfig {
             book_snapshot_timeout_secs: book_snapshot_timeout_secs
                 .unwrap_or(defaults.book_snapshot_timeout_secs),
             proxy_url: proxy_url.map(SecretString::from).or(defaults.proxy_url),
+            extra_headers: extra_headers
+                .map(|headers| {
+                    headers
+                        .into_iter()
+                        .map(|(key, value)| (key, SecretString::from(value)))
+                        .collect()
+                })
+                .unwrap_or(defaults.extra_headers),
             recv_window_ms: recv_window_ms.unwrap_or(defaults.recv_window_ms),
             max_retries: max_retries.unwrap_or(defaults.max_retries),
             retry_delay_initial_ms: retry_delay_initial_ms
@@ -242,6 +252,7 @@ impl BinanceExecutionClientConfig {
         max_retries = None,
         retry_delay_initial_ms = None,
         retry_delay_max_ms = None,
+        extra_headers = None,
     ))]
     #[expect(clippy::too_many_arguments)]
     fn py_new(
@@ -273,6 +284,7 @@ impl BinanceExecutionClientConfig {
         max_retries: Option<u32>,
         retry_delay_initial_ms: Option<u64>,
         retry_delay_max_ms: Option<u64>,
+        extra_headers: Option<HashMap<String, String>>,
     ) -> PyResult<Self> {
         let defaults = Self::default();
         let config = Self {
@@ -295,6 +307,14 @@ impl BinanceExecutionClientConfig {
                 .map_or(Ok(defaults.default_taker_fee), Decimal::try_from)
                 .unwrap_or(defaults.default_taker_fee),
             proxy_url: proxy_url.map(SecretString::from).or(defaults.proxy_url),
+            extra_headers: extra_headers
+                .map(|headers| {
+                    headers
+                        .into_iter()
+                        .map(|(key, value)| (key, SecretString::from(value)))
+                        .collect()
+                })
+                .unwrap_or(defaults.extra_headers),
             recv_window_ms: recv_window_ms.unwrap_or(defaults.recv_window_ms),
             max_retries: max_retries.unwrap_or(defaults.max_retries),
             retry_delay_initial_ms: retry_delay_initial_ms
@@ -381,7 +401,7 @@ mod tests {
     fn test_data_client_py_new_uses_defaults_for_omitted_fields() {
         let config = BinanceDataClientConfig::py_new(
             None, None, None, None, None, None, None, None, None, None, None, None, false, None,
-            None, None, None, None, false,
+            None, None, None, None, false, None,
         )
         .unwrap();
         let defaults = BinanceDataClientConfig::default();
@@ -434,10 +454,15 @@ mod tests {
             Some(456),
             Some(0),
             true,
+            Some(HashMap::from([("X-Proxy-Token".to_string(), "secret-token".to_string())])),
         )
         .unwrap();
 
         assert_eq!(config.product_type, BinanceProductType::UsdM);
+        assert_eq!(
+            config.extra_headers.get("X-Proxy-Token").unwrap().expose_secret(),
+            "secret-token"
+        );
         assert_eq!(config.environment, BinanceEnvironment::Testnet);
         assert_eq!(
             config.base_url_http.as_deref(),
@@ -476,6 +501,7 @@ mod tests {
         let config = BinanceExecutionClientConfig::py_new(
             account_id, None, None, None, None, None, true, None, None, None, true, true, None,
             None, None, None, false, None, None, None, None, false, false, None, None, None, None,
+            None,
             None,
         )
         .unwrap();
@@ -550,6 +576,7 @@ mod tests {
             None,
             None,
             None,
+            Some(HashMap::from([("X-Proxy-Token".to_string(), "exec-token".to_string())])),
         )
         .unwrap();
 
@@ -589,6 +616,10 @@ mod tests {
         assert_eq!(config.bnfcr_currency, Currency::USDC());
         assert!(config.treat_expired_as_canceled);
         assert!(config.use_trade_lite);
+        assert_eq!(
+            config.extra_headers.get("X-Proxy-Token").unwrap().expose_secret(),
+            "exec-token"
+        );
     }
 
     #[rstest]
@@ -618,6 +649,7 @@ mod tests {
             None,
             false,
             false,
+            None,
             None,
             None,
             None,

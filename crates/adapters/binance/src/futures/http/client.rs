@@ -33,6 +33,7 @@ use nautilus_core::{
     DurationNanos,
     datetime::{NANOSECONDS_IN_MILLISECOND, SECONDS_IN_DAY, datetime_to_unix_nanos},
     nanos::UnixNanos,
+    string::secret::SecretString,
     time::AtomicTime,
 };
 use nautilus_model::{
@@ -279,6 +280,25 @@ impl BinanceRawFuturesHttpClient {
             backoff,
             command_order_quota: None,
         })
+    }
+
+    /// Adds optional extra headers to every HTTP request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a header name or value is invalid.
+    pub fn with_extra_headers(
+        mut self,
+        extra_headers: &HashMap<String, SecretString>,
+    ) -> BinanceFuturesHttpResult<Self> {
+        if extra_headers.is_empty() {
+            return Ok(self);
+        }
+        let headers = extra_headers
+            .iter()
+            .map(|(key, value)| (key.clone(), value.expose_secret().to_owned()));
+        self.client = self.client.with_extra_headers(headers)?;
+        Ok(self)
     }
 
     fn shared_rate_limiters(
@@ -2069,6 +2089,26 @@ impl BinanceFuturesHttpClient {
             instruments_load_lock: Arc::new(tokio::sync::Mutex::new(())),
             treat_expired_as_canceled,
         })
+    }
+
+    /// Adds optional extra headers to every HTTP request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a header name or value is invalid.
+    pub fn with_extra_headers(
+        mut self,
+        extra_headers: &HashMap<String, SecretString>,
+    ) -> BinanceFuturesHttpResult<Self> {
+        if extra_headers.is_empty() {
+            return Ok(self);
+        }
+        let inner = Arc::make_mut(&mut self.inner);
+        let headers = extra_headers
+            .iter()
+            .map(|(key, value)| (key.clone(), value.expose_secret().to_owned()));
+        inner.client = inner.client.clone().with_extra_headers(headers)?;
+        Ok(self)
     }
 
     pub(crate) fn with_retry_config(mut self, config: RetryConfig) -> Self {

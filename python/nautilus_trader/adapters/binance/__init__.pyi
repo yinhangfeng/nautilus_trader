@@ -142,6 +142,7 @@ class BinanceDataClientConfig:
         retry_delay_max_ms: int | None = None,
         book_snapshot_timeout_secs: int | None = None,
         use_usdm_raw_trades: bool = False,
+        extra_headers: dict[str, str] | None = None,
     ) -> BinanceDataClientConfig: ...
 
 @typing.final
@@ -233,6 +234,7 @@ class BinanceExecutionClientConfig:
         max_retries: int | None = None,
         retry_delay_initial_ms: int | None = None,
         retry_delay_max_ms: int | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> BinanceExecutionClientConfig: ...
 
 @typing.final

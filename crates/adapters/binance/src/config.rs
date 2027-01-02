@@ -229,6 +229,11 @@ pub struct BinanceDataClientConfig {
     pub base_url_ws: Option<String>,
     /// Optional proxy URL for HTTP and WebSocket transports.
     pub proxy_url: Option<SecretString>,
+    /// Optional extra headers sent on HTTP requests and WebSocket handshakes.
+    ///
+    /// Values are redacted in debug output and never logged.
+    #[builder(default)]
+    pub extra_headers: HashMap<String, SecretString>,
     /// Spot market-data transport mode.
     ///
     /// - `Sbe` uses SBE streams and requires Ed25519 credentials.
@@ -398,6 +403,11 @@ pub struct BinanceExecutionClientConfig {
     pub base_url_ws_trading: Option<String>,
     /// Optional proxy URL for HTTP and WebSocket transports.
     pub proxy_url: Option<SecretString>,
+    /// Optional extra headers sent on HTTP requests and WebSocket handshakes.
+    ///
+    /// Values are redacted in debug output and never logged.
+    #[builder(default)]
+    pub extra_headers: HashMap<String, SecretString>,
     /// Whether to use the WebSocket trading API for order operations (Spot and USD-M Futures).
     #[builder(default = true)]
     pub use_ws_trading: bool,
@@ -634,6 +644,43 @@ instrument_status_poll_secs = 600
         assert_eq!(config.update_instruments_interval_mins, 30);
         assert_eq!(config.instrument_status_poll_secs, 600);
         assert_eq!(config.book_snapshot_timeout_secs, 10);
+    }
+
+    #[rstest]
+    fn test_config_toml_extra_headers_are_accepted_and_redacted() {
+        let data: BinanceDataClientConfig = toml::from_str(
+            r#"
+[extra_headers]
+X-Proxy-Token = "data-header-secret"
+"#,
+        )
+        .unwrap();
+        let execution: BinanceExecutionClientConfig = toml::from_str(
+            r#"
+[extra_headers]
+X-Proxy-Token = "exec-header-secret"
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            data.extra_headers
+                .get("X-Proxy-Token")
+                .unwrap()
+                .expose_secret(),
+            "data-header-secret"
+        );
+        assert_eq!(
+            execution
+                .extra_headers
+                .get("X-Proxy-Token")
+                .unwrap()
+                .expose_secret(),
+            "exec-header-secret"
+        );
+        let formatted = format!("{data:?} {execution:?}");
+        assert!(!formatted.contains("data-header-secret"));
+        assert!(!formatted.contains("exec-header-secret"));
     }
 
     #[rstest]

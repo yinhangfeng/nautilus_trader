@@ -285,6 +285,30 @@ impl HttpClient {
         })
     }
 
+    /// Adds default headers sent with every request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a header name or value is invalid.
+    pub fn with_extra_headers<I>(mut self, headers: I) -> Result<Self, HttpClientError>
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        for (key, value) in headers {
+            let header_name = HeaderName::from_str(&key)
+                .map_err(|e| HttpClientError::Error(format!("Invalid header name '{key}': {e}")))?;
+
+            let mut header_value = HeaderValue::from_bytes(value.as_bytes()).map_err(|e| {
+                HttpClientError::Error(format!("Invalid header value for '{key}': {e}"))
+            })?;
+
+            header_value.set_sensitive(true);
+            self.client.headers.insert(header_name, header_value);
+        }
+
+        Ok(self)
+    }
+
     /// Sends an HTTP request.
     ///
     /// # Errors

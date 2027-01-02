@@ -16,6 +16,7 @@
 //! Binance Spot public JSON WebSocket client for market data streams.
 
 use std::{
+    collections::HashMap,
     fmt::Debug,
     sync::{
         Arc,
@@ -81,6 +82,7 @@ pub struct BinanceSpotPublicJsonWebSocketClient {
     instruments_cache: Arc<AtomicMap<Ustr, InstrumentAny>>,
     transport_backend: TransportBackend,
     proxy_url: Option<SecretString>,
+    extra_headers: Vec<(String, String)>,
     socket_factory: Option<SocketControlFactory>,
     socket_endpoint: Option<String>,
 }
@@ -125,9 +127,20 @@ impl BinanceSpotPublicJsonWebSocketClient {
             instruments_cache: Arc::new(AtomicMap::new()),
             transport_backend,
             proxy_url: None,
+            extra_headers: Vec::new(),
             socket_factory: None,
             socket_endpoint: None,
         }
+    }
+
+    /// Configures optional headers sent on every WebSocket handshake.
+    #[must_use]
+    pub fn with_extra_headers(mut self, extra_headers: &HashMap<String, SecretString>) -> Self {
+        self.extra_headers = extra_headers
+            .iter()
+            .map(|(key, value)| (key.clone(), value.expose_secret().to_owned()))
+            .collect();
+        self
     }
 
     /// Configures the proxy used by every connection in the stream pool.
@@ -490,7 +503,8 @@ impl BinanceSpotPublicJsonWebSocketClient {
 
         let (raw_handler, raw_rx) = channel_message_handler();
         let ping_handler: PingHandler = Arc::new(move |_| {});
-        let headers = create_standard_nautilus_headers();
+        let mut headers = create_standard_nautilus_headers();
+        headers.extend(self.extra_headers.iter().cloned());
 
         let config = WebSocketConfig {
             url: self.url.expose().to_owned(),

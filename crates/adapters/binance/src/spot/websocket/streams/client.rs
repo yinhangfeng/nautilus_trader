@@ -25,6 +25,7 @@
 //! - Ping/pong: Every 20 seconds
 
 use std::{
+    collections::HashMap,
     fmt::Debug,
     sync::{
         Arc,
@@ -101,6 +102,7 @@ pub struct BinanceSpotWebSocketClient {
     instruments_cache: Arc<AtomicMap<Ustr, InstrumentAny>>,
     transport_backend: TransportBackend,
     proxy_url: Option<SecretString>,
+    extra_headers: Vec<(String, String)>,
     socket_factory: Option<SocketControlFactory>,
     socket_endpoint: Option<String>,
 }
@@ -165,6 +167,7 @@ impl BinanceSpotWebSocketClient {
             instruments_cache: Arc::new(AtomicMap::new()),
             transport_backend,
             proxy_url: None,
+            extra_headers: Vec::new(),
             socket_factory: None,
             socket_endpoint: None,
         })
@@ -174,6 +177,16 @@ impl BinanceSpotWebSocketClient {
     #[must_use]
     pub fn with_proxy(mut self, proxy_url: Option<String>) -> Self {
         self.proxy_url = proxy_url.map(SecretString::from);
+        self
+    }
+
+    /// Configures optional headers sent on every WebSocket handshake.
+    #[must_use]
+    pub fn with_extra_headers(mut self, extra_headers: &HashMap<String, SecretString>) -> Self {
+        self.extra_headers = extra_headers
+            .iter()
+            .map(|(key, value)| (key.clone(), value.expose_secret().to_owned()))
+            .collect();
         self
     }
 
@@ -586,6 +599,7 @@ impl BinanceSpotWebSocketClient {
         let ping_handler: PingHandler = Arc::new(move |_| {});
 
         let mut headers = create_standard_nautilus_headers();
+        headers.extend(self.extra_headers.iter().cloned());
 
         if let Some(ref cred) = self.credential {
             headers.push((
